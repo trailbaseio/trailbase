@@ -11,7 +11,7 @@ use trailbase_schema::db::{QualifiedName, QualifiedNameEscaped};
 use trailbase_sqlite::to_sql::ToSqlProxy;
 use trailbase_sqlite::{Connection, ConnectionType, SyncConnectionTrait, Value, ValueRef};
 
-use crate::auth::user::User;
+use crate::auth::{Tenant, User};
 use crate::config::proto;
 use crate::connection::ConnectionManager;
 use crate::constants::USER_TABLE;
@@ -600,7 +600,7 @@ impl RecordApi {
   /// NOTE: This has to be async for the multi-tenant lazy connect.
   pub async fn conn(
     &self,
-    user: Option<&User>,
+    tenant: Option<&Tenant>,
   ) -> Result<trailbase_sqlite::Connection, RecordError> {
     return match self.state.conn {
       ApiConnection::SingleTenant(ref conn) => Ok(conn.clone()),
@@ -608,7 +608,7 @@ impl RecordApi {
         ref mgr,
         ref tenant_template,
       } => {
-        let tenant_id = match user.as_ref().and_then(|u| u.tenant.as_ref()) {
+        let tenant_id = match tenant {
           Some(tenant) if tenant.template == *tenant_template => tenant.id,
           _ => {
             return Err(RecordError::Forbidden);

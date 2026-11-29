@@ -14,7 +14,7 @@ use trailbase_schema::db::{QualifiedName, QualifiedNameEscaped};
 use trailbase_schema::json::{FileMetadataSanitizer, record_to_json_expand};
 
 use crate::aes::KeyType;
-use crate::auth::User;
+use crate::auth::{Tenant, User};
 use crate::records::file_token::build_file_metadata_sanitizer;
 use crate::records::filter::{Filter, qs_filter_to_record_filter};
 use crate::records::subscribe::event::{EventError, EventPayload, Record};
@@ -171,6 +171,9 @@ struct PerConnectionStateInternal {
   /// exclusively lock the entire map.
   subscriptions: HashMap</* table_name= */ QualifiedName, Subscriptions>,
 
+  // FIXME: Use
+  tenant: Option<Tenant>,
+
   /// Key for encrypting opaque file tokens.
   file_token_key: KeyType,
 
@@ -219,11 +222,13 @@ impl PerConnectionState {
     conn: trailbase_sqlite::Connection,
     connection_metadata: Arc<ConnectionMetadata>,
     record_apis: HashSet<RecordApiByName>,
+    tenant: Option<Tenant>,
   ) -> Self {
     let state = Arc::new(Mutex::new(PerConnectionStateInternal {
       connection_metadata,
       record_apis,
       subscriptions: Default::default(),
+      tenant,
       buffer: Default::default(),
       file_token_key: *file_token_key,
     }));
@@ -274,12 +279,14 @@ impl PerConnectionState {
   ) -> Result<Arc<Subscription>, RecordError> {
     async fn get_row_id(
       api: &RecordApi,
+      tenant: Option<&Tenant>,
       record: trailbase_sqlite::Value,
     ) -> Result<i64, RecordError> {
       // NOTE: It's important that the handler already did ACL checking to not allow unprivileged
       // record enumerations.
       return api
-        .single_tenant_conn()
+        .conn(tenant)
+        .await?
         .read_query_row_get(
           format!(
             "SELECT _rowid_ FROM {table_name} WHERE \"{pk_column}\" = $1",
@@ -295,7 +302,8 @@ impl PerConnectionState {
     }
 
     // First check that the requested record exists.
-    let row_id = get_row_id(&api, record.clone()).await?;
+    let tenant = user.as_ref().and_then(|u| u.tenant.clone());
+    let row_id = get_row_id(&api, tenant.as_ref(), record.clone()).await?;
 
     let qualified_name = api.qualified_name().clone();
     let id = SubscriptionId {
@@ -328,7 +336,7 @@ impl PerConnectionState {
     // Finally check again that the record still exists to avoid racing concurrent record deletion.
     // Otherwise, we may have installed a hook but missed the deletion event, thus orphaning a
     // subscription.
-    if let Err(_err) = get_row_id(&api, record).await {
+    if let Err(_err) = get_row_id(&api, tenant.as_ref(), record).await {
       self.state.lock().remove_subscription(&id);
     }
 

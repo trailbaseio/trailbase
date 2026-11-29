@@ -186,7 +186,8 @@ pub async fn subscribe_sse(
 
       // QUESTION: Can we support subscriptions for tenant DBs?
       api
-        .single_tenant_conn()
+        .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
+        .await?
         .call_reader({
           let api = api.clone();
           let user = user.clone();
@@ -475,7 +476,8 @@ pub async fn subscribe_ws(
         // places but instead expect an explicit authorization.
         // QUESTION: Can we support subscriptions for tenant DBs?
         let result = api
-          .single_tenant_conn()
+          .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
+          .await?
           .call_reader({
             let api = api.clone();
             let user = user.clone();

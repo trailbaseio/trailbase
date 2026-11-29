@@ -7,7 +7,7 @@ use trailbase_qs::ValueOrComposite;
 use trailbase_reactive::AsyncReactive;
 
 use crate::aes::KeyType;
-use crate::auth::User;
+use crate::auth::{Tenant, User};
 use crate::records::RecordError;
 use crate::records::subscribe::event::EventPayload;
 use crate::records::subscribe::state::{
@@ -20,6 +20,8 @@ pub struct SubscriptionManager {
   record_apis: AsyncReactive<HashSet<RecordApiByName>>,
 
   /// Manages subscriptions for different connections based on `conn.id()`.
+  ///
+  /// FIXME: This should probably be keyed by (tenant, api).
   connections: Arc<RwLock<HashMap</* conn id= */ usize, PerConnectionState>>>,
 
   /// Key for encrypting opaque file tokens.
@@ -49,6 +51,7 @@ impl SubscriptionManager {
             continue;
           }
 
+          // FIXME: Needs to be pushed into an async task to get per-tenant conn.
           let conn_id = api.single_tenant_conn().id();
 
           // TODO: Skip/cleanup subscriptions from existing entries for tables that not longer have
@@ -89,7 +92,9 @@ impl SubscriptionManager {
     filter: Option<ValueOrComposite>,
   ) -> Result<(AutoCleanupEventStream, Arc<Subscription>), RecordError> {
     let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-    let state = self.get_per_connection_state(&api).await;
+    let state = self
+      .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
+      .await;
 
     let subscription = state
       .add_table_subscription(api, user, filter, sender.clone())
@@ -120,7 +125,9 @@ impl SubscriptionManager {
     user: Option<User>,
   ) -> Result<(AutoCleanupEventStream, Arc<Subscription>), RecordError> {
     let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-    let state = self.get_per_connection_state(&api).await;
+    let state = self
+      .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
+      .await;
 
     let subscription = state
       .clone()
@@ -145,11 +152,15 @@ impl SubscriptionManager {
     ));
   }
 
-  pub async fn get_per_connection_state(&self, api: &RecordApi) -> PerConnectionState {
+  pub async fn get_per_connection_state(
+    &self,
+    api: &RecordApi,
+    tenant: Option<&Tenant>,
+  ) -> PerConnectionState {
     // QUESTION: Can we support subscriptions for tenant DBs?
     debug_assert!(!api.is_multi_tenant());
 
-    let conn = api.single_tenant_conn();
+    let conn = api.conn(tenant).await.expect("FIXME");
     let conn_id: usize = conn.id();
 
     let mut lock = self.connections.upgradable_read();
@@ -168,6 +179,7 @@ impl SubscriptionManager {
             conn.clone(),
             api.connection_metadata().clone(),
             filter_record_apis(conn_id, &record_apis),
+            tenant.cloned(),
           );
 
           v.insert(state).clone()

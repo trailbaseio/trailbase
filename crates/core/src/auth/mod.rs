@@ -18,7 +18,7 @@ mod error;
 pub use api::verify_email::EMAIL_VERIFICATION_TTL;
 pub use error::AuthError;
 pub use jwt::{AuthTokenClaims, JwtHelper};
-pub use user::{DbUser, User};
+pub use user::{DbUser, Tenant, User};
 
 use axum::extract::Extension;
 use std::sync::{Arc, OnceLock};
