@@ -74,6 +74,19 @@ impl EventPayload {
     self: Arc<EventPayload>,
     seq: Option<i64>,
   ) -> Result<SseEvent, RecordError> {
+    /// What's ultimately serialized and sent to clients. Contains a per-subscription sequence number
+    /// to discover event loss.
+    #[derive(Debug, Clone, Serialize, PartialEq)]
+    pub struct ChangeEvent {
+      #[serde(flatten)]
+      event: Arc<EventPayload>,
+      // Sequence number is counted by each subscription handler to detect event loss due to network
+      // issues.
+      // NOTE: Is signed because Avro doesn't support unsigned.
+      #[serde(skip_serializing_if = "Option::is_none")]
+      seq: Option<i64>,
+    }
+
     return match *self {
       Self::Ping => Ok(SseEvent::default().comment("ping")),
       _ => {
@@ -140,18 +153,13 @@ impl PartialEq for EventPayload {
   }
 }
 
-/// What's ultimately serialized and sent to clients. Contains a per-subscription sequence number
-/// to discover event loss.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ChangeEvent {
-  #[serde(flatten)]
-  event: Arc<EventPayload>,
-  // Sequence number is counted by each subscription handler to detect event loss due to network
-  // issues.
-  //
-  // NOTE: Is signed because Avro doesn't support unsigned.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  seq: Option<i64>,
+/// Represents a serialized change event that needs further filtering, e.g. ACLs.
+#[derive(Debug)]
+pub struct EventCandidate {
+  pub payload: Arc<EventPayload>,
+  /// Sequence number is counted by the central broker thread to detect event loss due to
+  /// overflowing buffers.
+  pub seq: i64,
 }
 
 #[cfg(test)]
@@ -178,53 +186,10 @@ pub struct TestChangeEvent {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use serde_json::json;
 
   #[test]
   fn serialization_sse_event_test() {
-    {
-      let event = ChangeEvent {
-        event: Arc::new(EventPayload::delete(
-          serde_json::value::to_raw_value(&json!({"foo": 4})).unwrap(),
-          Default::default(),
-        )),
-        seq: Some(4),
-      };
-
-      let value = serde_json::to_value(&event).unwrap();
-      assert_eq!(
-        serde_json::json!({
-            "Delete": {
-                "foo": 4,
-            },
-            "seq": 4,
-        }),
-        value
-      );
-    }
-
-    {
-      let event = ChangeEvent {
-        event: Arc::new(EventPayload::error(&EventError {
-          status: EventErrorStatus::Loss,
-          message: Some("test".to_string()),
-        })),
-        seq: Some(4),
-      };
-
-      let expected = serde_json::json!({
-          "Error": {
-              "status": EventErrorStatus::Loss,
-              "message": "test",
-          },
-          "seq": 4,
-      });
-
-      assert_eq!(expected, serde_json::to_value(&event).unwrap());
-    }
-
-    {
-      let json = r#"
+    let json = r#"
             {
               "Error": {
                 "status": 1,
@@ -234,15 +199,14 @@ mod tests {
             }
         "#;
 
-      let test_event = serde_json::from_str::<TestChangeEvent>(json).unwrap();
-      assert_eq!(Some(3), test_event.seq);
-      assert_eq!(
-        TestJsonEventPayload::Error {
-          status: EventErrorStatus::Forbidden,
-          message: Some("test".to_string()),
-        },
-        test_event.event
-      );
-    }
+    let test_event = serde_json::from_str::<TestChangeEvent>(json).unwrap();
+    assert_eq!(Some(3), test_event.seq);
+    assert_eq!(
+      TestJsonEventPayload::Error {
+        status: EventErrorStatus::Forbidden,
+        message: Some("test".to_string()),
+      },
+      test_event.event
+    );
   }
 }

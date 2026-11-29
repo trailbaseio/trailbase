@@ -1,7 +1,9 @@
 use axum::extract::{Path, Query, RawQuery, State};
 use const_format::formatcp;
+use futures_util::StreamExt;
 use serde_json::json;
 use std::assert_matches;
+use tokio::time::{Duration, timeout};
 use trailbase_sqlite::params;
 
 use crate::app_state::*;
@@ -12,6 +14,7 @@ use crate::extract::Either;
 use crate::records::RecordError;
 use crate::records::create_record::{CreateRecordQuery, create_record_handler};
 use crate::records::list_records::{ListOrGeoJSONResponse, ListRecordsQuery, list_records_handler};
+use crate::records::subscribe::event::TestJsonEventPayload;
 use crate::records::test_utils::*;
 use crate::test_util::*;
 
@@ -141,35 +144,75 @@ async fn multi_tenant_record_api_create() {
       acl_authenticated: [PermissionFlag::Create as i32, PermissionFlag::Read as i32].into(),
       create_access_rule: Some("_USER_.id = _REQ_.owner AND _USER_.tenant IS NOT NULL".to_string()),
       read_access_rule: Some("_USER_.tenant IS NOT NULL".to_string()),
+      enable_subscriptions: Some(true),
       ..Default::default()
     },
   )
   .await
   .unwrap();
 
+  let user_x_state = User::from_auth_token(&state, &user_x_tokens.auth_token).unwrap();
+
+  let api = state.lookup_record_api(API_NAME).unwrap();
+  let mut stream = crate::records::subscribe::tests::subscribe_to_records(
+    state.clone(),
+    api,
+    "*",
+    Some(user_x_state.clone()),
+    /* filter= */ None,
+  )
+  .await;
+
+  let manager = state.subscription_manager();
+  assert_eq!(1, manager.num_table_subscriptions());
+
+  // First event is "connection established".
+  assert!(matches!(
+    timeout(Duration::from_millis(500), stream.next())
+      .await
+      .unwrap()
+      .unwrap()
+      .event,
+    TestJsonEventPayload::Ping,
+  ));
+
+  let value = json!({
+    "owner": crate::util::uuid_to_b64(&user_x.id),
+    "value": 0,
+  });
+
   let _ = create_record_handler(
     State(state.clone()),
     Path(API_NAME.to_string()),
     Query(CreateRecordQuery::default()),
-    Some(User::from_auth_token(&state, &user_x_tokens.auth_token).unwrap()),
-    Either::Json(
-      json_row_from_value(json!({
-        "owner": crate::util::uuid_to_b64(&user_x.id),
-        "value": 0,
-      }))
-      .unwrap()
-      .into(),
-    ),
+    Some(user_x_state.clone()),
+    Either::Json(json_row_from_value(value.clone()).unwrap().into()),
   )
   .await
   .unwrap();
+
+  // FIXME: We never receive the insert because the create_record_handler will acquire a new
+  // connection independent from the one we subscribed to.
+  match timeout(Duration::from_millis(1000), stream.next())
+    .await
+    .unwrap()
+    .unwrap()
+    .event
+  {
+    TestJsonEventPayload::Insert(obj) => {
+      assert_eq!(value, serde_json::Value::Object(obj));
+    }
+    x => {
+      panic!("Expected update, got: {x:?}");
+    }
+  }
 
   let ListOrGeoJSONResponse::List(list) = list_records_handler(
     State(state.clone()),
     Path(API_NAME.to_string()),
     Query(ListRecordsQuery::default()),
     RawQuery(Some("count=TRUE".to_string())),
-    Some(User::from_auth_token(&state, &user_x_tokens.auth_token).unwrap()),
+    Some(user_x_state.clone()),
   )
   .await
   .unwrap()

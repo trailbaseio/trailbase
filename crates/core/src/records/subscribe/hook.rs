@@ -152,44 +152,47 @@ fn install_hook(
 }
 
 struct HookState {
-  conn: Connection,
+  state: Arc<InstallState>,
 }
 
 impl HookState {
-  fn new(
-    conn: Connection,
-    broker: Arc<dyn Fn(BrokerEvent) + Sync + Send>,
-  ) -> Result<Self, RecordError> {
-    let receiver = install_hook(&conn)?;
+  fn install(state: Arc<InstallState>) -> Result<Self, RecordError> {
+    let receiver = install_hook(&state.conn)?;
 
     // Spawn broker task.
-    let conn_id = conn.id();
+    let conn_id = state.conn.id();
     let _join_handle = std::thread::Builder::new()
       .name(format!("subscription_hook_{conn_id}"))
-      .spawn(move || {
-        debug!("Subscription broker task started, conn={conn_id}");
+      .spawn({
+        let state = state.clone();
 
-        let mut expected = 1;
-        while let Ok((cnt, event)) = receiver.recv() {
-          if cnt != expected {
-            // QUESTION: There's several ways we could deal with event loss. We probably should
-            // not  create back pressure on the `preupdate_hook` and gunk up SQLite access. We
-            // could try to deliver event loss messages to all receivers but that may just make
-            // the problem worse.
-            broker(BrokerEvent::EventLoss);
-            break;
+        move || {
+          debug!("Subscription broker task started, conn={conn_id}");
+
+          let broker = &state.broker;
+
+          let mut expected = 1;
+          while let Ok((cnt, event)) = receiver.recv() {
+            if cnt != expected {
+              // QUESTION: There's several ways we could deal with event loss. We probably should
+              // not  create back pressure on the `preupdate_hook` and gunk up SQLite access. We
+              // could try to deliver event loss messages to all receivers but that may just make
+              // the problem worse.
+              broker(BrokerEvent::EventLoss);
+              break;
+            }
+
+            expected += 1;
+
+            broker(BrokerEvent::Event(event));
           }
 
-          expected += 1;
-
-          broker(BrokerEvent::Event(event));
+          debug!("Channel closed: terminating subscription broker task.");
         }
-
-        debug!("Channel closed: terminating subscription broker task.");
       })
       .map_err(|err| RecordError::Internal(err.into()))?;
 
-    return Ok(Self { conn });
+    return Ok(Self { state });
   }
 }
 
@@ -197,8 +200,12 @@ impl Drop for HookState {
   fn drop(&mut self) {
     // Note: uninstalling the hooks will drop the senders, which will in turn terminate the broker
     // thread.
-    if let Err(err) = uninstall_hook(&self.conn) {
+    if let Err(err) = uninstall_hook(&self.state.conn) {
       error!("Failed to uninstall hook: {err}");
+    }
+
+    if let Some(uninstall) = self.state.uninstall.as_ref() {
+      uninstall();
     }
   }
 }
@@ -208,17 +215,29 @@ pub struct HookHandle {
   _state: Arc<HookState>,
 }
 
-pub struct WeakHookHandle {
+pub struct InstallState {
   conn: Connection,
-  broker: Arc<dyn Fn(BrokerEvent) + Sync + Send>,
+  broker: Box<dyn Fn(BrokerEvent) + Sync + Send>,
+  uninstall: Option<Box<dyn Fn() + Sync + Send>>,
+}
+
+pub struct WeakHookHandle {
+  install_state: Arc<InstallState>,
   state: RwLock<Weak<HookState>>,
 }
 
 impl WeakHookHandle {
-  pub fn new(conn: Connection, broker: impl Fn(BrokerEvent) + Sync + Send + 'static) -> Self {
+  pub fn new(
+    conn: Connection,
+    broker: impl Fn(BrokerEvent) + Sync + Send + 'static,
+    uninstall: Option<Box<dyn Fn() + Sync + Send + 'static>>,
+  ) -> Self {
     return Self {
-      conn,
-      broker: Arc::new(broker),
+      install_state: Arc::new(InstallState {
+        conn,
+        broker: Box::new(broker),
+        uninstall,
+      }),
       state: RwLock::new(Weak::new()),
     };
   }
@@ -230,12 +249,16 @@ impl WeakHookHandle {
     }
 
     let state = lock.with_upgraded(|lock| -> Result<Arc<HookState>, RecordError> {
-      let new_state = Arc::new(HookState::new(self.conn.clone(), self.broker.clone())?);
+      let new_state = Arc::new(HookState::install(self.install_state.clone())?);
       *lock = Arc::downgrade(&new_state);
       return Ok(new_state);
     })?;
 
     return Ok(HookHandle { _state: state });
+  }
+
+  pub fn conn_id(&self) -> usize {
+    return self.install_state.conn.id();
   }
 }
 
@@ -246,6 +269,8 @@ const CAPACITY: usize = 16 * 1024;
 
 #[cfg(test)]
 mod tests {
+  use std::sync::atomic::{AtomicBool, Ordering};
+
   use super::*;
 
   #[tokio::test]
@@ -309,10 +334,21 @@ mod tests {
         .await
         .unwrap();
 
+      let uninstalled = Arc::new(AtomicBool::new(false));
       let (sender, receiver) = flume::bounded(CAPACITY);
-      let weak = WeakHookHandle::new(conn.clone(), move |event| {
-        sender.send(event).unwrap();
-      });
+      let weak = WeakHookHandle::new(
+        conn.clone(),
+        move |event| {
+          sender.send(event).unwrap();
+        },
+        Some({
+          let uninstalled = uninstalled.clone();
+
+          Box::new(move || {
+            uninstalled.store(true, Ordering::SeqCst);
+          })
+        }),
+      );
 
       assert_eq!(0, weak.state.read().strong_count());
 
@@ -328,6 +364,7 @@ mod tests {
       }
 
       assert_eq!(0, weak.state.read().strong_count());
+      assert!(uninstalled.load(Ordering::SeqCst));
 
       conn
         .execute_batch("INSERT INTO test (id) VALUES (4);")

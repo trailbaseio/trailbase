@@ -102,8 +102,7 @@ impl DbUser {
   }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[cfg_attr(test, derive(PartialEq))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tenant {
   pub id: Uuid,
   pub template: String,

@@ -14,8 +14,10 @@ use crate::app_state::AppState;
 use crate::auth::User;
 use crate::records::RecordApi;
 use crate::records::filter::{Filter, apply_filter_recursively_to_record};
-use crate::records::subscribe::event::{EventError, EventErrorStatus, EventPayload};
-use crate::records::subscribe::state::{EventCandidate, Subscription};
+use crate::records::subscribe::event::{
+  EventCandidate, EventError, EventErrorStatus, EventPayload,
+};
+use crate::records::subscribe::subscription::Subscription;
 use crate::records::{Permission, RecordError};
 
 #[derive(Clone, Default, Debug, PartialEq, Deserialize)]
@@ -92,7 +94,7 @@ pub async fn add_subscription_sse_and_ws_handler(
 
 struct ValidateEventArgs {
   state: AppState,
-  // FIXME: We could probably do with a subset of information from the `Subscription` and keep it
+  // TODO: We could probably do with a subset of information from the `Subscription` and keep it
   // internal.
   subscription: Arc<Subscription>,
   expected_candidate_seq: AtomicI64,
@@ -148,8 +150,11 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_sse_table_subscription(api, user, filter)
+        .add_table_subscription(api, user, filter)
         .await?;
+
+      // Send an immediate comment to flush SSE headers and establish the connection
+      send_sse_ping(&subscription).await?;
 
       let seq_and_validate_args = Arc::new((
         AtomicI64::default(),
@@ -186,7 +191,8 @@ pub async fn subscribe_sse(
 
       // QUESTION: Can we support subscriptions for tenant DBs?
       api
-        .single_tenant_conn()
+        .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
+        .await?
         .call_reader({
           let api = api.clone();
           let user = user.clone();
@@ -206,8 +212,11 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_sse_record_subscription(api, record_id, user)
+        .add_record_subscription(api, record_id, user)
         .await?;
+
+      // Send an immediate comment to flush SSE headers and establish the connection
+      send_sse_ping(&subscription).await?;
 
       let seq_and_validate_args = Arc::new((
         AtomicI64::default(),
@@ -426,8 +435,6 @@ pub async fn subscribe_ws(
   return match record.as_str() {
     "*" => {
       Ok(ws.on_upgrade(async move |socket: WebSocket| {
-        use crate::records::subscribe::state::EventCandidate;
-
         let Some(mut ws_sender) = init(&state, socket, &mut user).await else {
           return;
         };
@@ -440,22 +447,14 @@ pub async fn subscribe_ws(
           return;
         }
 
-        let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let conn_state = state
+        let Ok((receiver, subscription)) = state
           .subscription_manager()
-          .get_per_connection_state(&api)
-          .await;
-
-        let Ok(subscription) = conn_state
-          .clone()
-          .add_table_subscription(api, user, filter, sender)
+          .add_table_subscription(api, user, filter)
           .await
         else {
           abort(&mut ws_sender, Code::Unexpected, "subscription failed").await;
           return;
         };
-
-        let receiver = AutoCleanupEventStream::new(receiver, &conn_state, subscription.id.clone());
 
         broker(state, subscription, receiver, &mut ws_sender, false).await
       }))
@@ -464,8 +463,6 @@ pub async fn subscribe_ws(
       let record_id = api.primary_key_to_value(record)?;
 
       Ok(ws.on_upgrade(async move |socket: WebSocket| {
-        use crate::records::subscribe::state::EventCandidate;
-
         let Some(mut ws_sender) = init(&state, socket, &mut user).await else {
           return;
         };
@@ -474,8 +471,15 @@ pub async fn subscribe_ws(
         // setting custom headers for the UPGRADE HTTP request. We could maybe use cookies in some
         // places but instead expect an explicit authorization.
         // QUESTION: Can we support subscriptions for tenant DBs?
-        let result = api
-          .single_tenant_conn()
+        let Ok(conn) = api
+          .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
+          .await
+        else {
+          abort(&mut ws_sender, Code::Policy, "unauthorized").await;
+          return;
+        };
+
+        let result = conn
           .call_reader({
             let api = api.clone();
             let user = user.clone();
@@ -498,27 +502,35 @@ pub async fn subscribe_ws(
           return;
         }
 
-        let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let conn_state = state
+        let Ok((receiver, subscription)) = state
           .subscription_manager()
-          .get_per_connection_state(&api)
-          .await;
-
-        let Ok(subscription) = conn_state
-          .clone()
-          .add_record_subscription(api, record_id, user, sender)
+          .add_record_subscription(api, record_id, user)
           .await
         else {
-          abort(&mut ws_sender, Code::Unexpected, "subscription failed").await;
+          abort(&mut ws_sender, Code::Unexpected, "state").await;
           return;
         };
-
-        let receiver = AutoCleanupEventStream::new(receiver, &conn_state, subscription.id.clone());
 
         broker(state, subscription, receiver, &mut ws_sender, true).await;
       }))
     }
   };
+}
+
+async fn send_sse_ping(subscription: &Subscription) -> Result<(), RecordError> {
+  if subscription
+    .sender
+    .send(EventCandidate {
+      payload: Arc::new(EventPayload::ping()),
+      seq: subscription.candidate_seq.fetch_add(1, Ordering::SeqCst),
+    })
+    .await
+    .is_err()
+  {
+    return Err(RecordError::BadRequest("channel already closed"));
+  }
+
+  return Ok(());
 }
 
 static ACCESS_DENIED_EVENT: LazyLock<Arc<EventPayload>> = LazyLock::new(|| {

@@ -74,7 +74,7 @@ pub async fn read_record_handler(
   let query = ReadRecordApiQuery::new(api.clone(), record_id.clone(), expanded_tables.as_deref())?;
 
   let mut row = api
-    .conn(user.as_ref())
+    .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
     .await?
     .call_reader({
       move |mut conn| -> Result<_, RecordError> {
@@ -198,7 +198,7 @@ pub async fn get_uploaded_file_from_record_handler(
     ReadFileRecordApiQuery::new_single_file_upload(api.clone(), column_metadata, record_id)?;
 
   let json = api
-    .conn(user.as_ref())
+    .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
     .await?
     .call_reader(move |mut conn| {
       query.check_record_level_access(&mut conn, user.as_ref())?;
@@ -259,7 +259,7 @@ pub async fn get_uploaded_files_from_record_handler(
         ReadFileRecordApiQuery::new_file_uploads(api.clone(), column_metadata, record_id)?;
 
       let json = api
-        .conn(user.as_ref())
+        .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
         .await?
         .call_reader(move |mut conn| {
           query.check_record_level_access(&mut conn, user.as_ref())?;
@@ -274,7 +274,7 @@ pub async fn get_uploaded_files_from_record_handler(
         ReadFileRecordApiQuery::new_single_file_upload(api.clone(), column_metadata, record_id)?;
 
       let json = api
-        .conn(user.as_ref())
+        .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
         .await?
         .call_reader(move |mut conn| {
           query.check_record_level_access(&mut conn, user.as_ref())?;
