@@ -237,6 +237,10 @@ impl WeakHookHandle {
 
     return Ok(HookHandle { _state: state });
   }
+
+  pub fn conn_id(&self) -> usize {
+    return self.conn.id();
+  }
 }
 
 const NO_PREUPDATE_HOOK: Option<fn(Action, &str, &str, &PreUpdateCase)> = None;

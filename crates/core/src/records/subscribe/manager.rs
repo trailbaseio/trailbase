@@ -1,6 +1,5 @@
 use parking_lot::RwLock;
-use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use trailbase_qs::ValueOrComposite;
@@ -11,9 +10,15 @@ use crate::auth::{Tenant, User};
 use crate::records::RecordError;
 use crate::records::subscribe::event::EventPayload;
 use crate::records::subscribe::state::{
-  AutoCleanupEventStream, EventCandidate, PerConnectionState, Subscription,
+  AutoCleanupEventStream, EventCandidate, PerConnectionState, RecordApis, Subscription,
 };
 use crate::records::{RecordApi, RecordApiByName};
+
+// #[derive(Eq, Hash, PartialEq)]
+// struct ConnectionKey {
+//   api_name: String,
+//   tenant: Option<Tenant>,
+// }
 
 pub struct SubscriptionManager {
   /// Record API configurations.
@@ -22,7 +27,8 @@ pub struct SubscriptionManager {
   /// Manages subscriptions for different connections based on `conn.id()`.
   ///
   /// FIXME: This should probably be keyed by (tenant, api).
-  connections: Arc<RwLock<HashMap</* conn id= */ usize, PerConnectionState>>>,
+  /// FIXME: With tenants unbound nature, we need to start cleaning up connections.
+  connections: Arc<RwLock<Vec<PerConnectionState>>>,
 
   /// Key for encrypting opaque file tokens.
   file_token_key: KeyType,
@@ -33,8 +39,10 @@ impl SubscriptionManager {
     file_token_key: &KeyType,
     record_apis: AsyncReactive<HashSet<RecordApiByName>>,
   ) -> Self {
-    let connections = Arc::new(RwLock::new(HashMap::new()));
+    let connections = Arc::new(RwLock::new(Vec::<PerConnectionState>::new()));
 
+    // Hot-reload observer: when the RecordApis change we have to update the PerConnectionState w/o
+    // dropping the connections to keep subscriptions alive.
     record_apis.add_observer({
       let weak = Arc::downgrade(&connections);
 
@@ -43,29 +51,8 @@ impl SubscriptionManager {
           return;
         };
 
-        let mut lock = connections.write();
-
-        let mut old: HashMap<usize, PerConnectionState> = std::mem::take(&mut lock);
-        for api in record_apis.iter() {
-          if !api.enable_subscriptions() {
-            continue;
-          }
-
-          // FIXME: Needs to be pushed into an async task to get per-tenant conn.
-          let conn_id = api.single_tenant_conn().id();
-
-          // TODO: Skip/cleanup subscriptions from existing entries for tables that not longer have
-          // a corresponding API.
-          if let Some(existing) = old.remove(&conn_id) {
-            let apis = filter_record_apis(conn_id, record_apis);
-            let Some(first) = apis.iter().nth(0) else {
-              continue;
-            };
-
-            // Update metadata and add back.
-            existing.update(first.connection_metadata().clone(), apis);
-            lock.insert(conn_id, existing);
-          }
+        for per_conn_state in connections.read().iter() {
+          per_conn_state.hot_reload(record_apis)
         }
       }
     });
@@ -79,9 +66,9 @@ impl SubscriptionManager {
 
   pub fn shutdown(&self) {
     let mut connections = self.connections.write();
-    for (db, conn) in connections.drain() {
-      log::debug!("SubscriptionManager::shutdown (conn id = {db})");
-      conn.shutdown();
+
+    for per_conn_state in std::mem::take(&mut *connections) {
+      per_conn_state.shutdown();
     }
   }
 
@@ -94,7 +81,7 @@ impl SubscriptionManager {
     let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
     let state = self
       .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
-      .await;
+      .await?;
 
     let subscription = state
       .add_table_subscription(api, user, filter, sender.clone())
@@ -127,7 +114,7 @@ impl SubscriptionManager {
     let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
     let state = self
       .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
-      .await;
+      .await?;
 
     let subscription = state
       .clone()
@@ -156,42 +143,47 @@ impl SubscriptionManager {
     &self,
     api: &RecordApi,
     tenant: Option<&Tenant>,
-  ) -> PerConnectionState {
-    // QUESTION: Can we support subscriptions for tenant DBs?
-    debug_assert!(!api.is_multi_tenant());
-
-    let conn = api.conn(tenant).await.expect("FIXME");
-    let conn_id: usize = conn.id();
-
+  ) -> Result<PerConnectionState, RecordError> {
     let mut lock = self.connections.upgradable_read();
-    if let Some(state) = lock.get(&conn_id) {
-      return state.clone();
+    for per_conn_state in lock.iter() {
+      if per_conn_state.matches_record_api(api.api_name(), tenant) {
+        return Ok(per_conn_state.clone());
+      }
     }
 
     let record_apis = self.record_apis.ptr().await;
+    let conn = api.conn(tenant).await?;
 
-    return lock.with_upgraded(|m| {
-      return match m.entry(conn_id) {
-        Entry::Occupied(v) => v.get().clone(),
-        Entry::Vacant(v) => {
-          let state = PerConnectionState::new(
-            &self.file_token_key,
-            conn.clone(),
-            api.connection_metadata().clone(),
-            filter_record_apis(conn_id, &record_apis),
-            tenant.cloned(),
-          );
-
-          v.insert(state).clone()
-        }
+    return Ok(lock.with_upgraded(|m| {
+      let state = if let Some(tenant) = tenant {
+        PerConnectionState::new(
+          &self.file_token_key,
+          conn.clone(),
+          api.connection_metadata().clone(),
+          RecordApis::PerTenant {
+            tenant: tenant.clone(),
+            api: api.clone(),
+          },
+        )
+      } else {
+        PerConnectionState::new(
+          &self.file_token_key,
+          conn.clone(),
+          api.connection_metadata().clone(),
+          RecordApis::Shared(filter_record_apis_by_shared_connection(&conn, &record_apis)),
+        )
       };
-    });
+
+      m.push(state.clone());
+
+      return state;
+    }));
   }
 
   #[cfg(test)]
   pub fn num_record_subscriptions(&self) -> usize {
     let mut count: usize = 0;
-    for state in self.connections.read().values() {
+    for state in self.connections.read().iter() {
       count += state.num_record_subscriptions();
     }
     return count;
@@ -200,15 +192,16 @@ impl SubscriptionManager {
   #[cfg(test)]
   pub fn num_table_subscriptions(&self) -> usize {
     let mut count: usize = 0;
-    for state in self.connections.read().values() {
+    for state in self.connections.read().iter() {
       count += state.num_table_subscriptions();
     }
     return count;
   }
 }
 
-fn filter_record_apis(
-  conn_id: usize,
+/// Filters out all the APIs that could be serve by the given `conn`.
+fn filter_record_apis_by_shared_connection(
+  conn: &trailbase_sqlite::Connection,
   record_apis: &HashSet<RecordApiByName>,
 ) -> HashSet<RecordApiByName> {
   return record_apis
@@ -218,7 +211,11 @@ fn filter_record_apis(
         return None;
       }
 
-      return if api.single_tenant_conn().id() == conn_id {
+      if api.is_multi_tenant() {
+        return None;
+      }
+
+      return if api.single_tenant_conn().id() == conn.id() {
         Some(RecordApiByName(api.0.clone()))
       } else {
         None

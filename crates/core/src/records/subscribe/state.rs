@@ -157,22 +157,28 @@ impl Subscriptions {
   }
 }
 
+pub enum RecordApis {
+  Shared(HashSet<RecordApiByName>),
+  PerTenant {
+    /// The actual tenant, if this state represents a multi-tenant connection.
+    tenant: Tenant,
+    api: RecordApi,
+  },
+}
+
 struct PerConnectionStateInternal {
   /// Denormalized metadata. We could also grab this from:
   ///   `record_apis.read().nth(0).unwrap().connection_metadata()`.
   connection_metadata: Arc<ConnectionMetadata>,
 
   /// Metadata: always updated together when config -> record APIs change.
-  record_apis: HashSet<RecordApiByName>,
+  record_apis: RecordApis,
 
   /// Map from table name to row id to list of subscriptions.
   ///
   /// NOTE: Use layered locking to allow cleaning up per-table subscriptions w/o having to
   /// exclusively lock the entire map.
   subscriptions: HashMap</* table_name= */ QualifiedName, Subscriptions>,
-
-  // FIXME: Use
-  tenant: Option<Tenant>,
 
   /// Key for encrypting opaque file tokens.
   file_token_key: KeyType,
@@ -221,14 +227,12 @@ impl PerConnectionState {
     file_token_key: &KeyType,
     conn: trailbase_sqlite::Connection,
     connection_metadata: Arc<ConnectionMetadata>,
-    record_apis: HashSet<RecordApiByName>,
-    tenant: Option<Tenant>,
+    record_apis: RecordApis,
   ) -> Self {
     let state = Arc::new(Mutex::new(PerConnectionStateInternal {
       connection_metadata,
       record_apis,
       subscriptions: Default::default(),
-      tenant,
       buffer: Default::default(),
       file_token_key: *file_token_key,
     }));
@@ -252,17 +256,43 @@ impl PerConnectionState {
     };
   }
 
-  pub fn update(
-    &self,
-    connection_metadata: Arc<ConnectionMetadata>,
-    record_apis: HashSet<RecordApiByName>,
-  ) {
-    let mut lock = self.state.lock();
-    lock.connection_metadata = connection_metadata;
-    lock.record_apis = record_apis;
+  pub fn hot_reload(&self, record_apis: &HashSet<RecordApiByName>) {
+    let mut state = self.state.lock();
+    let mut new_connection_metadata: Option<Arc<ConnectionMetadata>> = None;
+
+    match &mut state.record_apis {
+      RecordApis::PerTenant { api, .. } => {
+        for candidate in record_apis {
+          if api.api_name() == candidate.api_name() {
+            new_connection_metadata = Some(candidate.connection_metadata().clone());
+            *api = candidate.0.clone();
+            break;
+          }
+        }
+      }
+      RecordApis::Shared(apis) => {
+        for candidate in record_apis {
+          if apis.remove(candidate.api_name()) {
+            apis.insert(RecordApiByName(candidate.0.clone()));
+
+            if new_connection_metadata.is_none() {
+              new_connection_metadata = Some(candidate.connection_metadata().clone());
+            }
+          }
+        }
+      }
+    };
+
+    if let Some(connection_metadata) = new_connection_metadata {
+      state.connection_metadata = connection_metadata;
+    }
   }
 
   pub fn shutdown(&self) {
+    log::debug!(
+      "SubscriptionManager::shutdown: {}",
+      self.weak_hook_handle.conn_id()
+    );
     let mut state = self.state.lock();
 
     for subs in std::mem::take(&mut state.subscriptions).values_mut() {
@@ -382,6 +412,19 @@ impl PerConnectionState {
       .push(subscription_entry.clone());
 
     return Ok(subscription_entry);
+  }
+
+  pub fn matches_record_api(&self, api_name: &str, tenant: Option<&Tenant>) -> bool {
+    return match &self.state.lock().record_apis {
+      RecordApis::PerTenant { tenant: t, api } => Some(t) == tenant && api.api_name() == api_name,
+      RecordApis::Shared(apis) => {
+        if tenant.is_some() {
+          return false;
+        }
+
+        apis.iter().find(|api| api.api_name() == api_name).is_some()
+      }
+    };
   }
 
   #[cfg(test)]
