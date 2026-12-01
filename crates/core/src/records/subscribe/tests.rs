@@ -327,6 +327,7 @@ async fn subscribe_to_table_test() {
   conn.read_query_row("SELECT 1", ()).await.unwrap();
 
   assert_eq!(0, manager.num_table_subscriptions());
+  assert_eq!(0, manager.num_connection_entries());
 }
 
 #[tokio::test]

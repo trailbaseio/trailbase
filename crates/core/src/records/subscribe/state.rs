@@ -183,6 +183,9 @@ struct PerConnectionStateInternal {
   /// Key for encrypting opaque file tokens.
   file_token_key: KeyType,
 
+  /// Removes `PreConnectionState` from `SubscriptionManager`.
+  self_remove: Box<dyn Fn() + Send + Sync>,
+
   /// Just a dead-subscriptions buffer to reduce allocations.
   buffer: Vec<usize>,
 }
@@ -212,6 +215,10 @@ impl PerConnectionStateInternal {
     if subscriptions.is_empty() {
       self.subscriptions.remove(&id.table_name);
     }
+
+    if self.subscriptions.is_empty() {
+      (self.self_remove)();
+    }
   }
 }
 
@@ -228,32 +235,42 @@ impl PerConnectionState {
     conn: trailbase_sqlite::Connection,
     connection_metadata: Arc<ConnectionMetadata>,
     record_apis: RecordApis,
+    self_remove: Box<dyn Fn() + Send + Sync>,
   ) -> Self {
     let state = Arc::new(Mutex::new(PerConnectionStateInternal {
       connection_metadata,
       record_apis,
       subscriptions: Default::default(),
-      buffer: Default::default(),
       file_token_key: *file_token_key,
+      self_remove,
+      buffer: Default::default(),
     }));
 
-    let weak_hook_handle = Arc::new(WeakHookHandle::new(conn, {
-      let state = state.clone();
+    let weak_hook_handle = Arc::new(WeakHookHandle::new(
+      conn,
+      {
+        let state = state.clone();
 
-      move |event| match event {
-        BrokerEvent::EventLoss => {
-          state.lock().subscriptions.clear();
+        move |event| match event {
+          BrokerEvent::EventLoss => {
+            state.lock().subscriptions.clear();
+          }
+          BrokerEvent::Event(event) => {
+            broker(&mut state.lock(), event);
+          }
         }
-        BrokerEvent::Event(event) => {
-          broker(&mut state.lock(), event);
-        }
-      }
-    }));
+      },
+      /*uninstall=*/ None,
+    ));
 
     return Self {
       state,
       weak_hook_handle,
     };
+  }
+
+  pub fn is_alive(&self) -> bool {
+    return self.weak_hook_handle.is_alive();
   }
 
   pub fn hot_reload(&self, record_apis: &HashSet<RecordApiByName>) {

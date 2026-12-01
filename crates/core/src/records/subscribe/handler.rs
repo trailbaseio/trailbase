@@ -92,7 +92,7 @@ pub async fn add_subscription_sse_and_ws_handler(
 
 struct ValidateEventArgs {
   state: AppState,
-  // FIXME: We could probably do with a subset of information from the `Subscription` and keep it
+  // TODO: We could probably do with a subset of information from the `Subscription` and keep it
   // internal.
   subscription: Arc<Subscription>,
   expected_candidate_seq: AtomicI64,
@@ -442,10 +442,14 @@ pub async fn subscribe_ws(
         }
 
         let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let conn_state = state
+        let Ok(conn_state) = state
           .subscription_manager()
-          .get_per_connection_state(&api)
-          .await;
+          .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
+          .await
+        else {
+          abort(&mut ws_sender, Code::Unexpected, "state").await;
+          return;
+        };
 
         let Ok(subscription) = conn_state
           .clone()
@@ -475,9 +479,15 @@ pub async fn subscribe_ws(
         // setting custom headers for the UPGRADE HTTP request. We could maybe use cookies in some
         // places but instead expect an explicit authorization.
         // QUESTION: Can we support subscriptions for tenant DBs?
-        let result = api
+        let Ok(conn) = api
           .conn(user.as_ref().and_then(|u| u.tenant.as_ref()))
-          .await?
+          .await
+        else {
+          abort(&mut ws_sender, Code::Policy, "unauthorized").await;
+          return;
+        };
+
+        let result = conn
           .call_reader({
             let api = api.clone();
             let user = user.clone();
@@ -501,10 +511,14 @@ pub async fn subscribe_ws(
         }
 
         let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let conn_state = state
+        let Ok(conn_state) = state
           .subscription_manager()
-          .get_per_connection_state(&api)
-          .await;
+          .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
+          .await
+        else {
+          abort(&mut ws_sender, Code::Unexpected, "state").await;
+          return;
+        };
 
         let Ok(subscription) = conn_state
           .clone()

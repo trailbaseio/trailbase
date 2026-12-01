@@ -1,7 +1,7 @@
 use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicI64, Ordering};
 use trailbase_qs::ValueOrComposite;
 use trailbase_reactive::AsyncReactive;
 
@@ -14,21 +14,19 @@ use crate::records::subscribe::state::{
 };
 use crate::records::{RecordApi, RecordApiByName};
 
-// #[derive(Eq, Hash, PartialEq)]
-// struct ConnectionKey {
-//   api_name: String,
-//   tenant: Option<Tenant>,
-// }
-
 pub struct SubscriptionManager {
   /// Record API configurations.
   record_apis: AsyncReactive<HashSet<RecordApiByName>>,
 
   /// Manages subscriptions for different connections based on `conn.id()`.
   ///
-  /// FIXME: This should probably be keyed by (tenant, api).
-  /// FIXME: With tenants unbound nature, we need to start cleaning up connections.
-  connections: Arc<RwLock<Vec<PerConnectionState>>>,
+  /// TODO: The lifecycle is pretty complex right now. The manager keeps the state alive, while the
+  /// actual subscriptions keep the connection hook alive. We also have the
+  /// PerConnectionStateInternal::remove_subscriptions` remove entries from this list but it's
+  /// inherently racy. We may be better off holding only `Weak` references here and occasionally
+  /// cleaning up dead references or using some sort of intrinsic linked list (would need to be
+  /// thread-safe).
+  connections: Arc<RwLock<Vec<(i64, PerConnectionState)>>>,
 
   /// Key for encrypting opaque file tokens.
   file_token_key: KeyType,
@@ -39,7 +37,7 @@ impl SubscriptionManager {
     file_token_key: &KeyType,
     record_apis: AsyncReactive<HashSet<RecordApiByName>>,
   ) -> Self {
-    let connections = Arc::new(RwLock::new(Vec::<PerConnectionState>::new()));
+    let connections = Arc::new(RwLock::new(Vec::<(i64, PerConnectionState)>::new()));
 
     // Hot-reload observer: when the RecordApis change we have to update the PerConnectionState w/o
     // dropping the connections to keep subscriptions alive.
@@ -52,7 +50,7 @@ impl SubscriptionManager {
         };
 
         for per_conn_state in connections.read().iter() {
-          per_conn_state.hot_reload(record_apis)
+          per_conn_state.1.hot_reload(record_apis)
         }
       }
     });
@@ -68,7 +66,7 @@ impl SubscriptionManager {
     let mut connections = self.connections.write();
 
     for per_conn_state in std::mem::take(&mut *connections) {
-      per_conn_state.shutdown();
+      per_conn_state.1.shutdown();
     }
   }
 
@@ -146,10 +144,27 @@ impl SubscriptionManager {
   ) -> Result<PerConnectionState, RecordError> {
     let mut lock = self.connections.upgradable_read();
     for per_conn_state in lock.iter() {
-      if per_conn_state.matches_record_api(api.api_name(), tenant) {
-        return Ok(per_conn_state.clone());
+      if per_conn_state.1.matches_record_api(api.api_name(), tenant) {
+        debug_assert!(per_conn_state.1.is_alive());
+
+        return Ok(per_conn_state.1.clone());
       }
     }
+
+    let seq: i64 = STATE_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let self_remove = Box::new({
+      let weak_connections = Arc::downgrade(&self.connections);
+
+      move || {
+        if let Some(connections) = weak_connections.upgrade() {
+          // We only remove it if there's no other reference to the connection state floating
+          // around, e.g. via a concurrent `get_per_connection_state`.
+          if Arc::strong_count(&connections) <= 2 {
+            connections.write().retain(|entry| entry.0 != seq);
+          }
+        }
+      }
+    });
 
     let record_apis = self.record_apis.ptr().await;
     let conn = api.conn(tenant).await?;
@@ -164,6 +179,7 @@ impl SubscriptionManager {
             tenant: tenant.clone(),
             api: api.clone(),
           },
+          self_remove,
         )
       } else {
         PerConnectionState::new(
@@ -171,10 +187,11 @@ impl SubscriptionManager {
           conn.clone(),
           api.connection_metadata().clone(),
           RecordApis::Shared(filter_record_apis_by_shared_connection(&conn, &record_apis)),
+          self_remove,
         )
       };
 
-      m.push(state.clone());
+      m.push((seq, state.clone()));
 
       return state;
     }));
@@ -184,7 +201,7 @@ impl SubscriptionManager {
   pub fn num_record_subscriptions(&self) -> usize {
     let mut count: usize = 0;
     for state in self.connections.read().iter() {
-      count += state.num_record_subscriptions();
+      count += state.1.num_record_subscriptions();
     }
     return count;
   }
@@ -193,9 +210,14 @@ impl SubscriptionManager {
   pub fn num_table_subscriptions(&self) -> usize {
     let mut count: usize = 0;
     for state in self.connections.read().iter() {
-      count += state.num_table_subscriptions();
+      count += state.1.num_table_subscriptions();
     }
     return count;
+  }
+
+  #[cfg(test)]
+  pub fn num_connection_entries(&self) -> usize {
+    return self.connections.read().len();
   }
 }
 
@@ -223,3 +245,5 @@ fn filter_record_apis_by_shared_connection(
     })
     .collect();
 }
+
+static STATE_COUNTER: AtomicI64 = AtomicI64::new(0);
