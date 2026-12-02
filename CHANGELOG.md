@@ -1,3 +1,8 @@
+## v0.37.3
+
+- Support change-subscriptions for multi-tenant APIs.
+- Update dependencies. Addresses security advisories.
+
 ## v0.37.2
 
 - Re-enable the default features of the `regex` crate. For some users the git version parsing seems to fail. Thanks @pitermarx.
