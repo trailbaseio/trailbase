@@ -14,8 +14,10 @@ use crate::app_state::AppState;
 use crate::auth::User;
 use crate::records::RecordApi;
 use crate::records::filter::{Filter, apply_filter_recursively_to_record};
-use crate::records::subscribe::event::{EventError, EventErrorStatus, EventPayload};
-use crate::records::subscribe::state::{EventCandidate, Subscription};
+use crate::records::subscribe::event::{
+  EventCandidate, EventError, EventErrorStatus, EventPayload,
+};
+use crate::records::subscribe::subscription::Subscription;
 use crate::records::{Permission, RecordError};
 
 #[derive(Clone, Default, Debug, PartialEq, Deserialize)]

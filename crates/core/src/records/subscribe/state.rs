@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 use pin_project_lite::pin_project;
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 use trailbase_qs::ValueOrComposite;
@@ -17,22 +17,11 @@ use crate::aes::KeyType;
 use crate::auth::{Tenant, User};
 use crate::records::file_token::build_file_metadata_sanitizer;
 use crate::records::filter::{Filter, qs_filter_to_record_filter};
-use crate::records::subscribe::event::{EventError, EventPayload, Record};
-use crate::records::subscribe::hook::{
-  BrokerEvent, CommittedEvent, HookHandle, RecordAction, WeakHookHandle,
-};
+use crate::records::subscribe::event::{EventCandidate, EventError, EventPayload, Record};
+use crate::records::subscribe::hook::{BrokerEvent, CommittedEvent, RecordAction, WeakHookHandle};
+use crate::records::subscribe::subscription::{Subscription, SubscriptionId, Subscriptions};
 use crate::records::{RecordApi, RecordApiByName, RecordError};
 use crate::schema_metadata::ConnectionMetadata;
-
-/// Composite id uniquely identifying a subscription.
-///
-/// If row_id is Some, this is considered to reference a subscription to a specific record.
-#[derive(Clone, Default, Debug)]
-pub struct SubscriptionId {
-  pub table_name: QualifiedName,
-  pub sub_id: i64,
-  pub row_id: Option<i64>,
-}
 
 /// RAII type for automatically cleaning up subscriptions when the receiving side gets dropped,
 /// e.g. client disconnects.
@@ -48,13 +37,9 @@ impl Drop for AutoCleanupEventStreamState {
     // tables or records get deleted, or by the client-receiver, e.g. by disconnecting.
     // When dropped by the client-side, we need to clean up the subscription.
     if self.receiver.upgrade().is_some() {
-      let id = std::mem::take(&mut self.id);
-
-      let Some(state) = self.state.upgrade() else {
-        return;
+      if let Some(state) = self.state.upgrade() {
+        state.lock().remove_subscription(&self.id);
       };
-
-      state.lock().remove_subscription(&id);
     } else {
       debug!("Subscription cleaned up already by the sender side.");
     }
@@ -102,61 +87,6 @@ impl Stream for AutoCleanupEventStream {
   }
 }
 
-pub struct Subscription {
-  /// Id uniquely identifying this subscription.
-  pub id: SubscriptionId,
-  /// Name of the API this subscription is subscribed to. We need to lookup the Record API on the
-  /// hot path to make sure we're getting the latest configuration.
-  pub record_api_name: String,
-  /// User associated with subscriber.
-  pub user: Option<User>,
-  /// Record filter.
-  pub filter: Filter,
-  /// Channel for sending events to the SSE handler.
-  pub sender: async_channel::Sender<EventCandidate>,
-
-  pub candidate_seq: AtomicI64,
-
-  /// Keeps the SQLite connection hooks alive.
-  pub _handle: HookHandle,
-}
-
-// Represents a change event that needs further filtering, e.g. ACLs.
-#[derive(Debug)]
-pub struct EventCandidate {
-  pub payload: Arc<EventPayload>,
-  // Sequence number is counted by the central broker thread to detect event loss due to
-  // overflowing buffers.
-  pub seq: i64,
-}
-
-#[derive(Default)]
-pub struct Subscriptions {
-  /// A list of table subscriptions for this table.
-  pub table: Vec<Arc<Subscription>>,
-
-  /// A map of record subscriptions for this.
-  pub record: HashMap<i64, Vec<Arc<Subscription>>>,
-}
-
-impl Subscriptions {
-  fn is_empty(&self) -> bool {
-    return self.table.is_empty() && self.record.is_empty();
-  }
-
-  fn shutdown(&mut self) {
-    for sub in std::mem::take(&mut self.table) {
-      sub.sender.close();
-    }
-
-    for (_id, subs) in std::mem::take(&mut self.record) {
-      for sub in subs {
-        sub.sender.close();
-      }
-    }
-  }
-}
-
 pub enum RecordApis {
   Shared(HashSet<RecordApiByName>),
   PerTenant {
@@ -166,7 +96,7 @@ pub enum RecordApis {
   },
 }
 
-struct PerConnectionStateInternal {
+pub(super) struct PerConnectionStateInternal {
   /// Denormalized metadata. We could also grab this from:
   ///   `record_apis.read().nth(0).unwrap().connection_metadata()`.
   connection_metadata: Arc<ConnectionMetadata>,
@@ -196,27 +126,10 @@ impl PerConnectionStateInternal {
       return;
     };
 
-    if let Some(row_id) = id.row_id {
-      if let Some(record_subscriptions) = subscriptions.record.get_mut(&row_id) {
-        record_subscriptions.retain(|sub| {
-          return sub.id.sub_id != id.sub_id;
-        });
-
-        if record_subscriptions.is_empty() {
-          subscriptions.record.remove(&row_id);
-        }
-      }
-    } else {
-      subscriptions.table.retain(|sub| {
-        return sub.id.sub_id != id.sub_id;
-      });
-    }
+    subscriptions.remove(id);
 
     if subscriptions.is_empty() {
       self.subscriptions.remove(&id.table_name);
-    }
-
-    if self.subscriptions.is_empty() {
       (self.self_remove)();
     }
   }
@@ -352,19 +265,15 @@ impl PerConnectionState {
     let tenant = user.as_ref().and_then(|u| u.tenant.clone());
     let row_id = get_row_id(&api, tenant.as_ref(), record.clone()).await?;
 
-    let qualified_name = api.qualified_name().clone();
-    let id = SubscriptionId {
-      table_name: qualified_name.clone(),
-      row_id: Some(row_id),
-      sub_id: SUBSCRIPTION_COUNTER.fetch_add(1, Ordering::SeqCst),
-    };
+    let qualified_name = api.qualified_name();
+    let id = SubscriptionId::new(qualified_name, Some(row_id));
 
     let subscription_entry = Arc::new(Subscription {
       id: id.clone(),
       record_api_name: api.api_name().to_string(),
       user,
       sender,
-      filter: Filter::Passthrough,
+      filter: Filter::PassThrough,
       candidate_seq: AtomicI64::default(),
       _handle: self.weak_hook_handle.handle()?,
     });
@@ -373,12 +282,9 @@ impl PerConnectionState {
       .state
       .lock()
       .subscriptions
-      .entry(qualified_name)
+      .entry(qualified_name.clone())
       .or_default()
-      .record
-      .entry(row_id)
-      .or_default()
-      .push(subscription_entry.clone());
+      .add(subscription_entry.clone());
 
     // Finally check again that the record still exists to avoid racing concurrent record deletion.
     // Otherwise, we may have installed a hook but missed the deletion event, thus orphaning a
@@ -400,17 +306,13 @@ impl PerConnectionState {
     let filter = if let Some(filter) = filter {
       Filter::Record(qs_filter_to_record_filter(api.columns(), filter)?)
     } else {
-      Filter::Passthrough
+      Filter::PassThrough
     };
 
-    let qualified_name = api.qualified_name().clone();
+    let qualified_name = api.qualified_name();
 
     let subscription_entry = Arc::new(Subscription {
-      id: SubscriptionId {
-        table_name: qualified_name.clone(),
-        row_id: None,
-        sub_id: SUBSCRIPTION_COUNTER.fetch_add(1, Ordering::SeqCst),
-      },
+      id: SubscriptionId::new(qualified_name, None),
       record_api_name: api.api_name().to_string(),
       user,
       sender,
@@ -423,10 +325,9 @@ impl PerConnectionState {
       .state
       .lock()
       .subscriptions
-      .entry(qualified_name)
+      .entry(qualified_name.clone())
       .or_default()
-      .table
-      .push(subscription_entry.clone());
+      .add(subscription_entry.clone());
 
     return Ok(subscription_entry);
   }
@@ -448,9 +349,7 @@ impl PerConnectionState {
   pub fn num_record_subscriptions(&self) -> usize {
     let mut count: usize = 0;
     for (_table_name, subs) in self.state.lock().subscriptions.iter() {
-      for record in subs.record.values() {
-        count += record.len();
-      }
+      count += subs.num_record_subscriptions();
     }
     return count;
   }
@@ -459,34 +358,9 @@ impl PerConnectionState {
   pub fn num_table_subscriptions(&self) -> usize {
     let mut count: usize = 0;
     for (_table_name, subs) in self.state.lock().subscriptions.iter() {
-      count += subs.table.len();
+      count += subs.num_table_subscriptions();
     }
     return count;
-  }
-}
-
-#[inline]
-fn broker_subscriptions(
-  subs: &[Arc<Subscription>],
-  payload: &Arc<EventPayload>,
-  dead_subscriptions: &mut Vec<usize>,
-) {
-  for (idx, sub) in subs.iter().enumerate() {
-    // Cloning the event. It's important that we use a try_send here to not block other
-    // subscriptions if a subscriber is slow and their channel fills up.
-    if let Err(err) = sub.sender.try_send(EventCandidate {
-      payload: payload.clone(),
-      seq: sub.candidate_seq.fetch_add(1, Ordering::SeqCst),
-    }) {
-      match err {
-        async_channel::TrySendError::Full(ev) => {
-          debug!("Channel full, dropping event: {ev:?}");
-        }
-        async_channel::TrySendError::Closed(_ev) => {
-          dead_subscriptions.push(idx);
-        }
-      }
-    };
   }
 }
 
@@ -512,8 +386,8 @@ fn broker(state: &mut PerConnectionStateInternal, event: CommittedEvent) {
   let Some(subscriptions) = state.subscriptions.get_mut(&table_name) else {
     return;
   };
-  let record_subscriptions = subscriptions.record.get_mut(&row_id);
-  if subscriptions.table.is_empty() && record_subscriptions.is_none() {
+
+  if !subscriptions.matching_subscription(row_id) {
     return;
   }
 
@@ -567,34 +441,6 @@ fn broker(state: &mut PerConnectionStateInternal, event: CommittedEvent) {
     }
   };
 
-  // NOTE: If/when latency becomes an issue we could do all the brokering (both records & tables as
-  // well as across subscriptions) in parallel, however it's already a non-blocking buffered send.
-
   // First broker record subscriptions.
-  let dead_subscriptions = &mut state.buffer;
-  if let Some(record_subscriptions) = subscriptions.record.get_mut(&row_id) {
-    debug_assert!(
-      !record_subscriptions.is_empty(),
-      "should have been cleaned up"
-    );
-
-    dead_subscriptions.clear();
-    broker_subscriptions(record_subscriptions, &record_and_event, dead_subscriptions);
-
-    for idx in dead_subscriptions.iter().rev() {
-      record_subscriptions.remove(*idx);
-    }
-  }
-
-  // Then broker table subscriptions.
-  if !subscriptions.table.is_empty() {
-    dead_subscriptions.clear();
-    broker_subscriptions(&subscriptions.table, &record_and_event, dead_subscriptions);
-
-    for idx in dead_subscriptions.iter().rev() {
-      subscriptions.table.remove(*idx);
-    }
-  }
+  subscriptions.broker(row_id, record_and_event, &mut state.buffer);
 }
-
-static SUBSCRIPTION_COUNTER: AtomicI64 = AtomicI64::new(0);

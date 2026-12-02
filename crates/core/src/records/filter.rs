@@ -20,7 +20,7 @@ pub enum ValueOrComposite {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
-  Passthrough,
+  PassThrough,
   Record(ValueOrComposite),
 }
 

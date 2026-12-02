@@ -8,10 +8,9 @@ use trailbase_reactive::AsyncReactive;
 use crate::aes::KeyType;
 use crate::auth::{Tenant, User};
 use crate::records::RecordError;
-use crate::records::subscribe::event::EventPayload;
-use crate::records::subscribe::state::{
-  AutoCleanupEventStream, EventCandidate, PerConnectionState, RecordApis, Subscription,
-};
+use crate::records::subscribe::event::{EventCandidate, EventPayload};
+use crate::records::subscribe::state::{AutoCleanupEventStream, PerConnectionState, RecordApis};
+use crate::records::subscribe::subscription::Subscription;
 use crate::records::{RecordApi, RecordApiByName};
 
 pub struct SubscriptionManager {
