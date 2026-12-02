@@ -141,7 +141,8 @@ async fn render(
         html: obj.get("html")?,
       });
     })
-    .await;
+    .await
+    .map_err(internal)?;
 
   // Drain event-loop giving pending timers a chance to run.
   if let Err(err) = rt.idle().timeout(Duration::from_millis(1000)).await {
