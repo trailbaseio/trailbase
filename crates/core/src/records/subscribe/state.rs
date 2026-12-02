@@ -1,13 +1,14 @@
 use async_channel::WeakReceiver;
 use futures_util::Stream;
 use log::*;
-use parking_lot::Mutex;
+use parking_lot::RwLock;
 use pin_project_lite::pin_project;
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
+use std::time::Duration;
 use trailbase_qs::ValueOrComposite;
 use trailbase_schema::db::metadata::has_file_columns;
 use trailbase_schema::db::{QualifiedName, QualifiedNameEscaped};
@@ -27,7 +28,7 @@ use crate::schema_metadata::ConnectionMetadata;
 /// e.g. client disconnects.
 struct AutoCleanupEventStreamState {
   receiver: WeakReceiver<EventCandidate>,
-  state: Weak<Mutex<PerConnectionStateInternal>>,
+  state: Weak<RwLock<PerConnectionStateInternal>>,
   id: SubscriptionId,
 }
 
@@ -38,7 +39,12 @@ impl Drop for AutoCleanupEventStreamState {
     // When dropped by the client-side, we need to clean up the subscription.
     if self.receiver.upgrade().is_some() {
       if let Some(state) = self.state.upgrade() {
-        state.lock().remove_subscription(&self.id);
+        let Some(mut lock) = state.try_write_for(Duration::from_millis(500)) else {
+          error!("Failed to acquire auto-cleanup lock: skipping");
+          return;
+        };
+
+        lock.remove_subscription(&self.id);
       }
     } else {
       debug!("Subscription cleaned up already by the sender side.");
@@ -145,7 +151,7 @@ impl PerConnectionStateInternal {
 
 #[derive(Clone)]
 pub struct PerConnectionState {
-  state: Arc<Mutex<PerConnectionStateInternal>>,
+  state: Arc<RwLock<PerConnectionStateInternal>>,
   /// Manages the installed hooks for the associated connection. Kept alive by subscriptions above.
   weak_hook_handle: Arc<WeakHookHandle>,
 }
@@ -158,7 +164,7 @@ impl PerConnectionState {
     record_apis: RecordApis,
     maybe_cleanup_connection: Box<dyn Fn() + Send + Sync>,
   ) -> Self {
-    let state = Arc::new(Mutex::new(PerConnectionStateInternal {
+    let state = Arc::new(RwLock::new(PerConnectionStateInternal {
       connection_metadata,
       record_apis,
       subscriptions: Default::default(),
@@ -172,13 +178,16 @@ impl PerConnectionState {
       {
         let state = state.clone();
 
-        move |event| match event {
-          BrokerEvent::EventLoss => {
-            state.lock().remove_all_subscriptions();
-          }
-          BrokerEvent::Event(event) => {
-            broker(&mut state.lock(), event);
-          }
+        move |event| {
+          let mut lock = state.write();
+          match event {
+            BrokerEvent::EventLoss => {
+              lock.remove_all_subscriptions();
+            }
+            BrokerEvent::Event(event) => {
+              broker(&mut lock, event);
+            }
+          };
         }
       },
       /*uninstall=*/ None,
@@ -191,10 +200,13 @@ impl PerConnectionState {
   }
 
   pub fn hot_reload(&self, record_apis: &HashSet<RecordApiByName>) {
-    let mut state = self.state.lock();
+    let Some(mut lock) = self.state.try_write_for(Duration::from_millis(500)) else {
+      error!("Failed to acquire hot-reload lock: skipping");
+      return;
+    };
     let mut new_connection_metadata: Option<Arc<ConnectionMetadata>> = None;
 
-    match &mut state.record_apis {
+    match &mut lock.record_apis {
       RecordApis::PerTenant { api, .. } => {
         for candidate in record_apis {
           if api.api_name() == candidate.api_name() {
@@ -218,18 +230,26 @@ impl PerConnectionState {
     };
 
     if let Some(connection_metadata) = new_connection_metadata {
-      state.connection_metadata = connection_metadata;
+      lock.connection_metadata = connection_metadata;
     }
   }
 
   pub fn shutdown(&self) {
-    log::debug!(
+    debug!(
       "SubscriptionManager::shutdown: {}",
       self.weak_hook_handle.conn_id()
     );
-    let mut state = self.state.lock();
 
-    for subs in std::mem::take(&mut state.subscriptions).values_mut() {
+    let mut subscriptions = {
+      let Some(mut lock) = self.state.try_write_for(Duration::from_millis(500)) else {
+        error!("Failed to acquire shutdown lock: skipping");
+        return;
+      };
+
+      std::mem::take(&mut lock.subscriptions)
+    };
+
+    for subs in subscriptions.values_mut() {
       subs.shutdown();
     }
   }
@@ -284,7 +304,7 @@ impl PerConnectionState {
 
     self
       .state
-      .lock()
+      .write()
       .subscriptions
       .entry(qualified_name.clone())
       .or_default()
@@ -294,7 +314,7 @@ impl PerConnectionState {
     // Otherwise, we may have installed a hook but missed the deletion event, thus orphaning a
     // subscription.
     if let Err(_err) = get_row_id(&api, tenant.as_ref(), record).await {
-      self.state.lock().remove_subscription(&id);
+      self.state.write().remove_subscription(&id);
     }
 
     return Ok(subscription_entry);
@@ -327,7 +347,7 @@ impl PerConnectionState {
 
     self
       .state
-      .lock()
+      .write()
       .subscriptions
       .entry(qualified_name.clone())
       .or_default()
@@ -337,7 +357,7 @@ impl PerConnectionState {
   }
 
   pub fn matches_record_api(&self, api_name: &str, tenant: Option<&Tenant>) -> bool {
-    return match &self.state.lock().record_apis {
+    return match &self.state.read().record_apis {
       RecordApis::PerTenant { tenant: t, api } => Some(t) == tenant && api.api_name() == api_name,
       RecordApis::Shared(apis) => {
         if tenant.is_some() {
@@ -350,13 +370,13 @@ impl PerConnectionState {
   }
 
   pub fn is_empty_blocking(&self) -> bool {
-    return self.state.lock().subscriptions.is_empty();
+    return self.state.read().subscriptions.is_empty();
   }
 
   #[cfg(test)]
   pub fn num_record_subscriptions(&self) -> usize {
     let mut count: usize = 0;
-    for (_table_name, subs) in self.state.lock().subscriptions.iter() {
+    for (_table_name, subs) in self.state.read().subscriptions.iter() {
       count += subs.num_record_subscriptions();
     }
     return count;
@@ -365,7 +385,7 @@ impl PerConnectionState {
   #[cfg(test)]
   pub fn num_table_subscriptions(&self) -> usize {
     let mut count: usize = 0;
-    for (_table_name, subs) in self.state.lock().subscriptions.iter() {
+    for (_table_name, subs) in self.state.read().subscriptions.iter() {
       count += subs.num_table_subscriptions();
     }
     return count;

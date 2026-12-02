@@ -7,4 +7,4 @@ pub(crate) mod subscription;
 
 #[cfg(not(feature = "pg-test"))]
 #[cfg(test)]
-mod tests;
+pub mod tests;

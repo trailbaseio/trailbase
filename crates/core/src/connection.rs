@@ -3,6 +3,7 @@ use quick_cache::sync::GuardResult;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use thiserror::Error;
 use trailbase_extension::jsonschema::JsonSchemaRegistry;
 use trailbase_schema::db::metadata::ConnectionMetadata;
@@ -315,10 +316,15 @@ impl ConnectionManager {
 
       tenant_dir.join(format!("{tenant_id}.db"))
     } else {
+      // We use a unique sequence number to make sure each golden is newly generated, otherwise
+      // concurrent inits may have locking issues.
+      static UNIQUE_COUNTER: AtomicUsize = AtomicUsize::new(0);
+      let seq = UNIQUE_COUNTER.fetch_add(1, Ordering::SeqCst);
+
       // In cases where we don't have a tenant-id, we use an in-memory DB. This is useful for
       // deriving schema metadata for a template outside the context of request-handling where a
       // tenant-id may be present.
-      format!("file:{tenant_template}.golden?mode=memory&cache=shared").into()
+      format!("file:{tenant_template}-{seq}.golden?mode=memory&cache=shared",).into()
     };
 
     let migrations_path = self.state.data_dir.template_migrations_dir(tenant_template);

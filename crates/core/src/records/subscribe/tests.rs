@@ -4,6 +4,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use tokio::time::{Duration, sleep, timeout};
 use trailbase_sqlite::params;
 
 use crate::User;
@@ -147,7 +148,7 @@ async fn subscribe_to_record_test() {
   conn.read_query_row("SELECT 1", ()).await.unwrap();
 }
 
-async fn subscribe_to_records(
+pub async fn subscribe_to_records(
   state: AppState,
   api: RecordApi,
   record: &str,
@@ -240,8 +241,6 @@ async fn take_test_events(
   stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = TestChangeEvent>>>,
   n: usize,
 ) -> Vec<TestChangeEvent> {
-  use tokio::time::*;
-
   return timeout(Duration::from_secs(4), stream.take(n).collect())
     .await
     .unwrap();
@@ -328,7 +327,7 @@ async fn subscribe_to_table_test() {
 
   assert_eq!(0, manager.num_table_subscriptions());
 
-  tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+  sleep(Duration::from_millis(10)).await;
 
   assert_eq!(0, manager.num_connection_entries());
 }
@@ -604,26 +603,18 @@ async fn test_acl_selective_table_subs() {
         panic!("Expected insert, got: {x:?}");
       }
     };
-
-    // User y should *not* have received the insert event.
-    // assert!(
-    //   tokio::time::timeout(
-    //     tokio::time::Duration::from_millis(300),
-    //     user_y_subscription.receiver.clone().count()
-    //   )
-    //   .await
-    //   .is_err()
-    // );
-    // assert_eq!(
-    //   user_y_subscription.next().await.unwrap(),
-    //   TryRecvError::Empty
-    // );
     assert!(matches!(
       user_y_subscription.next().await.unwrap().event,
       TestJsonEventPayload::Ping
     ));
 
-    use tokio::time::*;
+    // User y should *not* have received the insert event.
+    assert!(
+      timeout(Duration::from_millis(250), user_y_subscription.next())
+        .await
+        .is_err(),
+    );
+
     let got = timeout(Duration::from_millis(100), user_y_subscription.next()).await;
     assert!(got.is_err(), "Got: {got:?}");
   }
