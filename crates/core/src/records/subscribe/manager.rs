@@ -1,7 +1,6 @@
 use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 use trailbase_qs::ValueOrComposite;
 use trailbase_reactive::AsyncReactive;
 
@@ -56,9 +55,9 @@ impl SubscriptionManager {
 
   pub fn shutdown(&self) {
     let connections = {
-      let Some(mut lock) = self.connections.try_write_for(Duration::from_millis(500)) else {
-        log::error!("Failed to acquire shutdown lock: skipping.");
-        return;
+      let mut lock = cfg_select! {
+        test => self.connections.try_write_for(std::time::Duration::from_millis(500)).expect("Failed to acquire cleanup lock: skipping"),
+        _ => self.connections.write(),
       };
 
       std::mem::take(&mut *lock)
@@ -161,9 +160,9 @@ impl SubscriptionManager {
 
           async move {
             if let Some(connections) = weak_connections.upgrade() {
-              let Some(mut lock) = connections.try_write_for(Duration::from_millis(500)) else {
-                log::error!("Failed to acquire cleanup lock: skipping");
-                return;
+              let mut lock = cfg_select! {
+                test => connections.try_write_for(std::time::Duration::from_millis(500)).expect("Failed to acquire cleanup lock"),
+                _ => connections.write(),
               };
 
               lock.retain(|entry| {

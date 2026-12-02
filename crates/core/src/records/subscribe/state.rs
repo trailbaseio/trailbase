@@ -150,8 +150,10 @@ impl PerConnectionStateInternal {
 }
 
 pub struct PerConnectionState {
+  /// The state associated with this connection: subscriptions, metadata, ... .
   state: Arc<RwLock<PerConnectionStateInternal>>,
   /// Manages the installed hooks for the associated connection. Kept alive by subscriptions above.
+  /// Separate from state above, because the state is also passed into the hook-handler here.
   weak_hook_handle: Arc<WeakHookHandle>,
 }
 

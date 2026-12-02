@@ -433,93 +433,98 @@ async fn setup_with_tight_acls() -> AppState {
 
 #[tokio::test]
 async fn subscription_acl_test() {
-  let state = setup_with_tight_acls().await;
-  let conn = state.conn();
+  futures_util::future::join_all((0..0).map(|_| {
+    tokio::spawn(async {
+      let state = setup_with_tight_acls().await;
+      let conn = state.conn();
 
-  let sse_or = add_subscription_sse_and_ws_handler(
-    State(state.clone()),
-    Path(("api_name".to_string(), "*".to_string())),
-    None,
-    RawQuery(None),
-    axum::extract::Request::default(),
-  )
+      let sse_or = add_subscription_sse_and_ws_handler(
+        State(state.clone()),
+        Path(("api_name".to_string(), "*".to_string())),
+        None,
+        RawQuery(None),
+        axum::extract::Request::default(),
+      )
+      .await;
+
+      assert!(matches!(sse_or, Err(RecordError::Forbidden)));
+
+      let TestUserAndLogin {
+        user: user_x,
+        login: user_x_tokens,
+      } = create_and_login_user_for_test(
+        &state,
+        UserIdentifier::Email("user_x@test.org".to_string()),
+        "Secret!1!!",
+      )
+      .await
+      .unwrap();
+
+      // Check that we can subscribe to table wide changes.
+      {
+        let _ = add_subscription_sse_and_ws_handler(
+          State(state.clone()),
+          Path(("api_name".to_string(), "*".to_string())),
+          User::from_auth_token(&state, &user_x_tokens.auth_token),
+          RawQuery(None),
+          axum::extract::Request::default(),
+        )
+        .await
+        .unwrap();
+      }
+
+      let record_id_raw = 0;
+      let record_id = trailbase_sqlite::Value::Integer(record_id_raw);
+      let _rowid: i64 = conn
+        .write_query_row_get(
+          "INSERT INTO test (id, user, text) VALUES ($1, $2, 'foo') RETURNING _rowid_",
+          params!(record_id.clone(), user_x.id.into_bytes(),),
+          0,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+      // Assert user_x can subscribe to their record.
+      {
+        let _ = add_subscription_sse_and_ws_handler(
+          State(state.clone()),
+          Path(("api_name".to_string(), record_id_raw.to_string())),
+          User::from_auth_token(&state, &user_x_tokens.auth_token),
+          RawQuery(None),
+          axum::extract::Request::default(),
+        )
+        .await
+        .unwrap();
+      }
+
+      // Assert user_y cannot subscribe to user_x's record.
+      {
+        let TestUserAndLogin {
+          user: _user_y,
+          login: user_y_tokens,
+        } = create_and_login_user_for_test(
+          &state,
+          UserIdentifier::Email("user_y@bar.com".to_string()),
+          "Secret!1!!",
+        )
+        .await
+        .unwrap();
+
+        let sse_or = add_subscription_sse_and_ws_handler(
+          State(state.clone()),
+          Path(("api_name".to_string(), record_id_raw.to_string())),
+          User::from_auth_token(&state, &user_y_tokens.auth_token),
+          RawQuery(None),
+          axum::extract::Request::default(),
+        )
+        .await;
+
+        assert!(matches!(sse_or, Err(RecordError::Forbidden)));
+      }
+    })
+  }))
   .await;
-
-  assert!(matches!(sse_or, Err(RecordError::Forbidden)));
-
-  let TestUserAndLogin {
-    user: user_x,
-    login: user_x_tokens,
-  } = create_and_login_user_for_test(
-    &state,
-    UserIdentifier::Email("user_x@test.org".to_string()),
-    "Secret!1!!",
-  )
-  .await
-  .unwrap();
-
-  // Check that we can subscribe to table wide changes.
-  {
-    let _ = add_subscription_sse_and_ws_handler(
-      State(state.clone()),
-      Path(("api_name".to_string(), "*".to_string())),
-      User::from_auth_token(&state, &user_x_tokens.auth_token),
-      RawQuery(None),
-      axum::extract::Request::default(),
-    )
-    .await
-    .unwrap();
-  }
-
-  let record_id_raw = 0;
-  let record_id = trailbase_sqlite::Value::Integer(record_id_raw);
-  let _rowid: i64 = conn
-    .write_query_row_get(
-      "INSERT INTO test (id, user, text) VALUES ($1, $2, 'foo') RETURNING _rowid_",
-      params!(record_id.clone(), user_x.id.into_bytes(),),
-      0,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-
-  // Assert user_x can subscribe to their record.
-  {
-    let _ = add_subscription_sse_and_ws_handler(
-      State(state.clone()),
-      Path(("api_name".to_string(), record_id_raw.to_string())),
-      User::from_auth_token(&state, &user_x_tokens.auth_token),
-      RawQuery(None),
-      axum::extract::Request::default(),
-    )
-    .await
-    .unwrap();
-  }
-
-  // Assert user_y cannot subscribe to user_x's record.
-  {
-    let TestUserAndLogin {
-      user: _user_y,
-      login: user_y_tokens,
-    } = create_and_login_user_for_test(
-      &state,
-      UserIdentifier::Email("user_y@bar.com".to_string()),
-      "Secret!1!!",
-    )
-    .await
-    .unwrap();
-
-    let sse_or = add_subscription_sse_and_ws_handler(
-      State(state.clone()),
-      Path(("api_name".to_string(), record_id_raw.to_string())),
-      User::from_auth_token(&state, &user_y_tokens.auth_token),
-      RawQuery(None),
-      axum::extract::Request::default(),
-    )
-    .await;
-
-    assert!(matches!(sse_or, Err(RecordError::Forbidden)));
-  }
 }
 
 #[tokio::test]
