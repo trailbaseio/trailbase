@@ -242,11 +242,6 @@ impl WeakHookHandle {
     };
   }
 
-  pub fn is_alive(&self) -> bool {
-    let lock = self.state.upgradable_read();
-    return lock.upgrade().is_some();
-  }
-
   pub fn handle(&self) -> Result<HookHandle, RecordError> {
     let mut lock = self.state.upgradable_read();
     if let Some(state) = lock.upgrade() {

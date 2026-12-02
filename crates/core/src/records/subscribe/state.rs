@@ -39,7 +39,7 @@ impl Drop for AutoCleanupEventStreamState {
     if self.receiver.upgrade().is_some() {
       if let Some(state) = self.state.upgrade() {
         state.lock().remove_subscription(&self.id);
-      };
+      }
     } else {
       debug!("Subscription cleaned up already by the sender side.");
     }
@@ -114,7 +114,7 @@ pub(super) struct PerConnectionStateInternal {
   file_token_key: KeyType,
 
   /// Removes `PreConnectionState` from `SubscriptionManager`.
-  self_remove: Box<dyn Fn() + Send + Sync>,
+  maybe_cleanup_connection: Box<dyn Fn() + Send + Sync>,
 
   /// Just a dead-subscriptions buffer to reduce allocations.
   buffer: Vec<usize>,
@@ -122,16 +122,24 @@ pub(super) struct PerConnectionStateInternal {
 
 impl PerConnectionStateInternal {
   fn remove_subscription(&mut self, id: &SubscriptionId) {
-    let Some(subscriptions) = self.subscriptions.get_mut(&id.table_name) else {
+    let Some(subscriptions_on_table) = self.subscriptions.get_mut(&id.table_name) else {
       return;
     };
 
-    subscriptions.remove(id);
+    subscriptions_on_table.remove(id);
 
-    if subscriptions.is_empty() {
+    if subscriptions_on_table.is_empty() {
       self.subscriptions.remove(&id.table_name);
-      (self.self_remove)();
     }
+
+    if self.subscriptions.is_empty() {
+      (self.maybe_cleanup_connection)();
+    }
+  }
+
+  fn remove_all_subscriptions(&mut self) {
+    self.subscriptions.clear();
+    (self.maybe_cleanup_connection)();
   }
 }
 
@@ -148,14 +156,14 @@ impl PerConnectionState {
     conn: trailbase_sqlite::Connection,
     connection_metadata: Arc<ConnectionMetadata>,
     record_apis: RecordApis,
-    self_remove: Box<dyn Fn() + Send + Sync>,
+    maybe_cleanup_connection: Box<dyn Fn() + Send + Sync>,
   ) -> Self {
     let state = Arc::new(Mutex::new(PerConnectionStateInternal {
       connection_metadata,
       record_apis,
       subscriptions: Default::default(),
       file_token_key: *file_token_key,
-      self_remove,
+      maybe_cleanup_connection,
       buffer: Default::default(),
     }));
 
@@ -166,7 +174,7 @@ impl PerConnectionState {
 
         move |event| match event {
           BrokerEvent::EventLoss => {
-            state.lock().subscriptions.clear();
+            state.lock().remove_all_subscriptions();
           }
           BrokerEvent::Event(event) => {
             broker(&mut state.lock(), event);
@@ -180,10 +188,6 @@ impl PerConnectionState {
       state,
       weak_hook_handle,
     };
-  }
-
-  pub fn is_alive(&self) -> bool {
-    return self.weak_hook_handle.is_alive();
   }
 
   pub fn hot_reload(&self, record_apis: &HashSet<RecordApiByName>) {
@@ -343,6 +347,10 @@ impl PerConnectionState {
         apis.iter().find(|api| api.api_name() == api_name).is_some()
       }
     };
+  }
+
+  pub fn is_empty_blocking(&self) -> bool {
+    return self.state.lock().subscriptions.is_empty();
   }
 
   #[cfg(test)]

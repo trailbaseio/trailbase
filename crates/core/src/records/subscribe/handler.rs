@@ -150,8 +150,11 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_sse_table_subscription(api, user, filter)
+        .add_table_subscription(api, user, filter)
         .await?;
+
+      // Send an immediate comment to flush SSE headers and establish the connection
+      send_sse_ping(&subscription).await?;
 
       let seq_and_validate_args = Arc::new((
         AtomicI64::default(),
@@ -209,8 +212,11 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_sse_record_subscription(api, record_id, user)
+        .add_record_subscription(api, record_id, user)
         .await?;
+
+      // Send an immediate comment to flush SSE headers and establish the connection
+      send_sse_ping(&subscription).await?;
 
       let seq_and_validate_args = Arc::new((
         AtomicI64::default(),
@@ -443,26 +449,14 @@ pub async fn subscribe_ws(
           return;
         }
 
-        let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let Ok(conn_state) = state
+        let Ok((subscription, receiver)) = state
           .subscription_manager()
-          .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
-          .await
-        else {
-          abort(&mut ws_sender, Code::Unexpected, "state").await;
-          return;
-        };
-
-        let Ok(subscription) = conn_state
-          .clone()
           .add_table_subscription(api, user, filter, sender)
           .await
         else {
           abort(&mut ws_sender, Code::Unexpected, "subscription failed").await;
           return;
         };
-
-        let receiver = AutoCleanupEventStream::new(receiver, &conn_state, subscription.id.clone());
 
         broker(state, subscription, receiver, &mut ws_sender, false).await
       }))
@@ -512,31 +506,35 @@ pub async fn subscribe_ws(
           return;
         }
 
-        let (sender, receiver) = async_channel::bounded::<EventCandidate>(64);
-        let Ok(conn_state) = state
+        let Ok((receiver, subscription)) = state
           .subscription_manager()
-          .get_per_connection_state(&api, user.as_ref().and_then(|u| u.tenant.as_ref()))
+          .add_record_subscription(api, record_id, user, sender)
           .await
         else {
           abort(&mut ws_sender, Code::Unexpected, "state").await;
           return;
         };
 
-        let Ok(subscription) = conn_state
-          .clone()
-          .add_record_subscription(api, record_id, user, sender)
-          .await
-        else {
-          abort(&mut ws_sender, Code::Unexpected, "subscription failed").await;
-          return;
-        };
-
-        let receiver = AutoCleanupEventStream::new(receiver, &conn_state, subscription.id.clone());
-
         broker(state, subscription, receiver, &mut ws_sender, true).await;
       }))
     }
   };
+}
+
+async fn send_sse_ping(subscription: &Subscription) -> Result<(), RecordError> {
+  if subscription
+    .sender
+    .send(EventCandidate {
+      payload: Arc::new(EventPayload::ping()),
+      seq: subscription.candidate_seq.fetch_add(1, Ordering::SeqCst),
+    })
+    .await
+    .is_err()
+  {
+    return Err(RecordError::BadRequest("channel already closed"));
+  }
+
+  return Ok(());
 }
 
 static ACCESS_DENIED_EVENT: LazyLock<Arc<EventPayload>> = LazyLock::new(|| {
