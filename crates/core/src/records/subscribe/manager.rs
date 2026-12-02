@@ -90,14 +90,13 @@ impl SubscriptionManager {
       .add_table_subscription(api, user, filter, sender)
       .await?;
 
+    let receiver = AutoCleanupEventStream::new(receiver, &state, subscription.id.clone());
+
     // IMPORTANT: We're holding the lock until the subscription has been added to avoid racing
     // connection clean-up.
     drop(lock);
 
-    return Ok((
-      AutoCleanupEventStream::new(receiver, &state, subscription.id.clone()),
-      subscription,
-    ));
+    return Ok((receiver, subscription));
   }
 
   pub async fn add_record_subscription(
@@ -118,30 +117,29 @@ impl SubscriptionManager {
       .await?;
 
     let subscription = state
-      .clone()
       .add_record_subscription(api, record, user, sender.clone())
       .await?;
+
+    let receiver = AutoCleanupEventStream::new(receiver, state, subscription.id.clone());
 
     // IMPORTANT: We're holding the lock until the subscription has been added to avoid racing
     // connection clean-up.
     drop(lock);
 
-    return Ok((
-      AutoCleanupEventStream::new(receiver, &state, subscription.id.clone()),
-      subscription,
-    ));
+    return Ok((receiver, subscription));
   }
 
-  async fn get_per_connection_state(
+  async fn get_per_connection_state<'a>(
     &self,
-    lock: &mut parking_lot::RwLockUpgradableReadGuard<'_, Vec<(usize, PerConnectionState)>>,
+    lock: &'a mut parking_lot::RwLockUpgradableReadGuard<'_, Vec<(usize, PerConnectionState)>>,
     api: &RecordApi,
     tenant: Option<&Tenant>,
-  ) -> Result<PerConnectionState, RecordError> {
-    for per_conn_state in lock.iter() {
-      if per_conn_state.1.matches_record_api(api.api_name(), tenant) {
-        return Ok(per_conn_state.1.clone());
-      }
+  ) -> Result<&'a PerConnectionState, RecordError> {
+    if let Some(pos) = lock
+      .iter()
+      .position(|(_, s)| s.matches_record_api(api.api_name(), tenant))
+    {
+      return Ok(&lock.get(pos).expect("read locked").1);
     }
 
     let record_apis = self.record_apis.snapshot();
@@ -183,7 +181,7 @@ impl SubscriptionManager {
       }
     });
 
-    return Ok(lock.with_upgraded(|m| {
+    lock.with_upgraded(|m| {
       let state = if let Some(tenant) = tenant {
         PerConnectionState::new(
           &self.file_token_key,
@@ -205,10 +203,10 @@ impl SubscriptionManager {
         )
       };
 
-      m.push((conn_id, state.clone()));
+      m.push((conn_id, state));
+    });
 
-      return state;
-    }));
+    return Ok(&lock.last().expect("just pushed").1);
   }
 
   #[cfg(test)]

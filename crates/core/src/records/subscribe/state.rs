@@ -149,7 +149,6 @@ impl PerConnectionStateInternal {
   }
 }
 
-#[derive(Clone)]
 pub struct PerConnectionState {
   state: Arc<RwLock<PerConnectionStateInternal>>,
   /// Manages the installed hooks for the associated connection. Kept alive by subscriptions above.
