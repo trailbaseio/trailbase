@@ -1,8 +1,10 @@
 use askama::Template;
 use compact_str::CompactString;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use tokio::sync::Mutex;
 use trailbase_schema::db::metadata::{
   ColumnMetadata, ConnectionMetadata, TableMetadata, ViewMetadata,
   find_user_id_foreign_key_columns, has_file_columns,
@@ -278,6 +280,7 @@ enum ApiConnection {
   MultiTenant {
     mgr: ConnectionManager,
     tenant_template: String,
+    cache: Mutex<HashMap<uuid::Uuid, Connection>>,
   },
 }
 
@@ -452,6 +455,7 @@ impl RecordApiState {
         ApiConnection::MultiTenant {
           mgr: connection_manager.clone(),
           tenant_template,
+          cache: Mutex::new(HashMap::new()),
         }
       } else {
         ApiConnection::SingleTenant(conn)
@@ -607,6 +611,7 @@ impl RecordApi {
       ApiConnection::MultiTenant {
         ref mgr,
         ref tenant_template,
+        ref cache,
       } => {
         let tenant_id = match tenant {
           Some(tenant) if tenant.template == *tenant_template => tenant.id,
@@ -615,15 +620,36 @@ impl RecordApi {
           }
         };
 
-        Ok(
-          mgr
-            .build_for_tenant(tenant_template, Some(tenant_id))
-            .await
-            .map_err(|err| {
-              RecordError::Internal(format!("Failed to open connection: {err}").into())
-            })?
-            .connection,
-        )
+        if self.state.enable_subscriptions {
+          let mut lock = cache.lock().await;
+
+          return Ok(match lock.entry(tenant_id) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => {
+              let conn = mgr
+                .build_for_tenant(tenant_template, Some(tenant_id))
+                .await
+                .map_err(|err| {
+                  RecordError::Internal(format!("Failed to open connection: {err}").into())
+                })?
+                .connection;
+
+              entry.insert(conn.clone());
+
+              conn
+            }
+          });
+        } else {
+          return Ok(
+            mgr
+              .build_for_tenant(tenant_template, Some(tenant_id))
+              .await
+              .map_err(|err| {
+                RecordError::Internal(format!("Failed to open connection: {err}").into())
+              })?
+              .connection,
+          );
+        }
       }
     };
   }

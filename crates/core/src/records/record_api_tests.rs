@@ -194,17 +194,19 @@ async fn multi_tenant_record_api_create() {
 
   // FIXME: We never receive the insert because the create_record_handler will acquire a new
   // connection independent from the one we subscribed to.
-  // match timeout(Duration::from_millis(1000), stream.next())
-  //   .await
-  //   .unwrap()
-  //   .unwrap()
-  //   .event
-  // {
-  //   TestJsonEventPayload::Insert(obj) => {}
-  //   x => {
-  //     panic!("Expected update, got: {x:?}");
-  //   }
-  // }
+  match timeout(Duration::from_millis(1000), stream.next())
+    .await
+    .unwrap()
+    .unwrap()
+    .event
+  {
+    TestJsonEventPayload::Insert(obj) => {
+      assert_eq!(value, serde_json::Value::Object(obj));
+    }
+    x => {
+      panic!("Expected update, got: {x:?}");
+    }
+  }
 
   let ListOrGeoJSONResponse::List(list) = list_records_handler(
     State(state.clone()),
