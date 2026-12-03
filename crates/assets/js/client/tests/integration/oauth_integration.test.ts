@@ -24,7 +24,6 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
   expect(login.status).toBe(303);
   const location = login.headers.get("location")!;
   expect(location).toContain(`http://localhost:${address.port}/authorize`);
-  const stateCookie = login.headers.get("set-cookie")!.split(";")[0];
 
   // NOTE: The fake OAuth provider uses a 302, we use 303 which has more consistent semantics across browsers.
   const authorize = await fetch(location, { redirect: "manual" });
@@ -43,25 +42,17 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
       redirect: "manual",
       credentials: "include",
       headers: {
-        cookie: stateCookie,
+        // Forward "auth_stat" cookie.
+        cookie: login.headers.getSetCookie()[0],
       },
     },
   );
 
   expect(callback.status).toBe(303);
   expect(callback.headers.get("location")).toBe(redirectUri);
+  const newCookies = extractSetCookies(callback);
 
-  const newCookies: Record<string, string | undefined> = Object.fromEntries(
-    callback.headers
-      .getSetCookie()
-      .map((s) => {
-        const c = parseCookie(s);
-        return c !== null ? [c.name, c.value] : null;
-      })
-      .filter((e) => e !== null),
-  );
-
-  // Make sure we're unsetting the ephemeral state cookie.
+  // Make sure we're un-setting the ephemeral state cookie.
   expect(newCookies["auth_state"]).toBeUndefined();
 
   const authToken = newCookies["auth_token"];
@@ -108,8 +99,40 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
     });
 
     expect(linkResp.status).toBe(303);
-    const location2 = linkResp.headers.get("location")!;
-    expect(location2).toContain(`http://localhost:${address.port}/authorize`);
+    const location = linkResp.headers.get("location")!;
+    expect(location).toContain(`http://localhost:${address.port}/authorize`);
+
+    const authorize = await fetch(location, { redirect: "manual" });
+    expect(authorize.status).toBe(302);
+
+    const callbackUrl = authorize.headers.get("location")!;
+    expect(callbackUrl).contains(expected);
+
+    const callback = await fetch(
+      callbackUrl.replace(expected, `http://${serverAddress()}`),
+      {
+        redirect: "manual",
+        credentials: "include",
+        headers: {
+          // Forward "auth_stat" cookie.
+          cookie: linkResp.headers.getSetCookie()[0],
+        },
+      },
+    );
+
+    expect(callback.status, await callback.text()).toBe(200);
+    // expect(callback.status, await callback.text()).toBe(303);
+    // expect(callback.headers.get("location")).toBe(redirectUri);
+    const newCookies = extractSetCookies(callback);
+
+    // Make sure we're un-setting the ephemeral state cookie.
+    expect(newCookies["auth_state"]).toBeUndefined();
+
+    const authToken = newCookies["auth_token"];
+    expect(authToken).to.be.a("string").and.match(/^ey.*/);
+
+    const refreshToken = newCookies["refresh_token"];
+    expect(refreshToken).to.be.a("string").and.to.not.equal("");
   } finally {
     // Make sure the next time the test runs, the user is wiped and logging in
     // via OAuth creates the user anew. Otherwise, a straggling unlinked user
@@ -144,6 +167,18 @@ async function unlinkOAuth(
 interface Cookie {
   name: string;
   value: string;
+}
+
+function extractSetCookies(resp: Response): Record<string, string | undefined> {
+  return Object.fromEntries(
+    resp.headers
+      .getSetCookie()
+      .map((s) => {
+        const c = parseCookie(s);
+        return c !== null ? [c.name, c.value] : null;
+      })
+      .filter((e) => e !== null),
+  );
 }
 
 function parseCookie(header: string): Cookie | null {
