@@ -98,7 +98,7 @@ pub async fn change_password_handler(
 
   let db_user = user_by_id(&state, &user.id).await?;
 
-  // Optionally validate old password.
+  // Validate old password.
   // TODO: It would probably be good practice to check TOTP as well for users of multi-factor
   // auth.
   if let Err(_err) = check_user_password(&db_user, request.old_password).await {

@@ -15,8 +15,10 @@ pub enum AuthError {
   Conflict,
   #[error("NotFound")]
   NotFound,
-  #[error("Bad request: {0}")]
+  #[error("BadRequest: {0}")]
   BadRequest(&'static str),
+  #[error("Precondition: {0}")]
+  Precondition(&'static str),
   #[error("MethodNotAllowed")]
   MethodNotAllowed,
   #[error("OAuthProviderNotFound")]
@@ -27,6 +29,8 @@ pub enum AuthError {
   Timeout,
   #[error("FailedDep: {0}")]
   FailedDependency(Box<dyn std::error::Error + Send + Sync>),
+  #[error("NotImplemented")]
+  NotImplemented,
   #[error("Internal: {0}")]
   Internal(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -71,16 +75,18 @@ impl IntoResponse for AuthError {
       Self::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, None),
       Self::OAuthProviderNotFound => (StatusCode::METHOD_NOT_ALLOWED, None),
       Self::BadRequest(msg) => (StatusCode::BAD_REQUEST, Some(msg.to_string())),
+      Self::Precondition(msg) => (StatusCode::PRECONDITION_FAILED, Some(msg.to_string())),
       Self::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, None),
       Self::Timeout => (StatusCode::GATEWAY_TIMEOUT, None),
-      Self::FailedDependency(err) if cfg!(debug_assertions) => {
-        (StatusCode::FAILED_DEPENDENCY, Some(err.to_string()))
-      }
-      Self::FailedDependency(_err) => (StatusCode::FAILED_DEPENDENCY, None),
-      Self::Internal(err) if cfg!(debug_assertions) => {
-        (StatusCode::INTERNAL_SERVER_ERROR, Some(err.to_string()))
-      }
-      Self::Internal(_err) => (StatusCode::INTERNAL_SERVER_ERROR, None),
+      Self::FailedDependency(err) => cfg_select! {
+        debug_assertions => (StatusCode::FAILED_DEPENDENCY, Some(err.to_string())),
+        _ => (StatusCode::FAILED_DEPENDENCY, Non),
+      },
+      Self::NotImplemented => (StatusCode::NOT_IMPLEMENTED, None),
+      Self::Internal(err) => cfg_select! {
+        debug_assertions => (StatusCode::INTERNAL_SERVER_ERROR, Some(err.to_string())),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, None),
+      },
     };
 
     if let Some(body) = body {

@@ -118,7 +118,7 @@ pub async fn reset_password_request_handler(
     }
   };
 
-  let password_reset_claims = PasswordResetTokenClaims::new(&normalized_email, TTL);
+  let password_reset_claims = PasswordResetTokenClaims::new(&normalized_email, TOKEN_TTL);
   let token = state
     .jwt()
     .encode(&password_reset_claims)
@@ -228,7 +228,7 @@ pub async fn reset_password_update_handler(
   };
 }
 
-const TTL: Duration = Duration::minutes(60);
+const TOKEN_TTL: Duration = Duration::minutes(60);
 
 // Track login attempts for abuse prevention.
 fn rate_limit_reset_attempts(id: String) -> Result<(), AuthError> {

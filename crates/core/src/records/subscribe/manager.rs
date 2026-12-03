@@ -89,7 +89,7 @@ impl SubscriptionManager {
       .add_table_subscription(api, user, filter, sender)
       .await?;
 
-    let receiver = AutoCleanupEventStream::new(receiver, &state, subscription.id.clone());
+    let receiver = AutoCleanupEventStream::new(receiver, state, subscription.id.clone());
 
     // IMPORTANT: We're holding the lock until the subscription has been added to avoid racing
     // connection clean-up.
