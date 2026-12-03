@@ -1,4 +1,5 @@
 mod callback;
+mod link;
 mod list_providers;
 mod login;
 pub(crate) mod provider;
@@ -30,5 +31,7 @@ pub fn oauth_router() -> OpenApiRouter<AppState> {
       callback::callback_from_external_auth_provider_get,
       // We re-register the GET callback as POST, for apple which calls by POST.
       callback::callback_from_external_auth_provider_post
-    ));
+    ))
+    .routes(routes!(link::link_oauth_handler))
+    .routes(routes!(link::unlink_oauth_handler));
 }
