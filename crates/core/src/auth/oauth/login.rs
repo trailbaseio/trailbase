@@ -33,15 +33,14 @@ pub(crate) async fn login_with_external_auth_provider(
   cookies: Cookies,
 ) -> Result<Redirect, AuthError> {
   let auth_options = state.auth_options();
-  let Some(oauth_entry) = auth_options.lookup_oauth_provider(&provider) else {
-    return Err(AuthError::OAuthProviderNotFound);
-  };
-
-  let OAuthEntry {
+  let Some(OAuthEntry {
     provider,
     client: oauth_client,
     ..
-  } = oauth_entry;
+  }) = auth_options.lookup_oauth_provider(&provider)
+  else {
+    return Err(AuthError::OAuthProviderNotFound);
+  };
 
   let login_params = build_and_validate_input_params(&state, login_input_query)?;
   let user_identifier = state
@@ -80,13 +79,14 @@ pub(crate) async fn login_with_external_auth_provider(
 
       OAuthStateClaims {
         // Set short-lived CSRF and PkceCodeVerifier cookies for the callback.
-        exp: (chrono::Utc::now() + Duration::seconds(5 * 60)).timestamp(),
+        exp: (chrono::Utc::now() + STATE_TTL).timestamp(),
         csrf_secret: csrf_state.secret().to_string(),
         pkce_code_verifier: server_pkce_code_verifier.secret().to_string(),
         redirect_uri,
         response_type: None,
         user_pkce_code_challenge: None,
         tenant: tenant.as_ref().map(uuid_to_b64),
+        user: None,
       }
     }
     LoginParams::AuthorizationCodeFlowWithPkce {
@@ -104,13 +104,14 @@ pub(crate) async fn login_with_external_auth_provider(
 
       OAuthStateClaims {
         // Set short-lived CSRF and PkceCodeVerifier cookies for the callback.
-        exp: (chrono::Utc::now() + Duration::seconds(5 * 60)).timestamp(),
+        exp: (chrono::Utc::now() + STATE_TTL).timestamp(),
         csrf_secret: csrf_state.secret().to_string(),
         pkce_code_verifier: server_pkce_code_verifier.secret().to_string(),
         user_pkce_code_challenge: Some(pkce_code_challenge),
         response_type: Some(ResponseType::Code),
         redirect_uri: Some(redirect_uri),
         tenant: tenant.as_ref().map(uuid_to_b64),
+        user: None,
       }
     }
   };
@@ -131,3 +132,5 @@ pub(crate) async fn login_with_external_auth_provider(
 
   Ok(Redirect::to(authorize_url.as_str()))
 }
+
+const STATE_TTL: Duration = Duration::minutes(5);
