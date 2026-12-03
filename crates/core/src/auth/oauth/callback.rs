@@ -106,8 +106,10 @@ async fn callback_from_external_auth_provider_impl(
     user_pkce_code_challenge,
     response_type,
     redirect_uri,
-    exp: _,
     tenant,
+    user,
+    // Automatically validated by decode.
+    exp: _,
   } = state
     .jwt()
     .decode::<OAuthStateClaims>(
@@ -126,37 +128,46 @@ async fn callback_from_external_auth_provider_impl(
     return Err(AuthError::BadRequest("invalid state"));
   }
 
-  // NOTE: This was already validated in the login-handler, we're just pedantic.
-  let redirect_uri = validate_redirect(state, redirect_uri)?;
+  let opts = CallbackOptions {
+    // NOTE: This was already validated in the (login|link)-handlers, we're just pedantic.
+    redirect: validate_redirect(state, redirect_uri)?,
+    auth_code,
+    tenant_id: tenant
+      .as_deref()
+      .map(b64_to_uuid)
+      .transpose()
+      .map_err(|_err| AuthError::BadRequest("invalid tenant"))?,
+    user_id: user
+      .as_deref()
+      .map(b64_to_uuid)
+      .transpose()
+      .map_err(|_err| AuthError::BadRequest("invalid user"))?,
+    server_pkce_code_verifier: pkce_code_verifier,
+    user_pkce_code_challenge,
+    has_root,
+  };
 
   return match response_type {
     Some(ResponseType::Code) => {
-      callback_from_oauth_provider_using_auth_code_flow(
-        state,
-        cookies,
-        oauth_entry,
-        redirect_uri,
-        auth_code,
-        tenant,
-        pkce_code_verifier,
-        user_pkce_code_challenge,
-      )
-      .await
+      callback_from_oauth_provider_using_auth_code_flow(state, cookies, oauth_entry, opts).await
     }
     _ => {
-      callback_from_oauth_provider_setting_token_cookies(
-        state,
-        cookies,
-        oauth_entry,
-        redirect_uri,
-        auth_code,
-        tenant,
-        pkce_code_verifier,
-        has_root,
-      )
-      .await
+      callback_from_oauth_provider_setting_token_cookies(state, cookies, oauth_entry, opts).await
     }
   };
+}
+
+struct CallbackOptions {
+  redirect: Option<String>,
+  auth_code: String,
+  tenant_id: Option<uuid::Uuid>,
+  user_id: Option<uuid::Uuid>,
+  /// PKCE code-verifier established by server-side PKCE (as opposed to client-provided).
+  server_pkce_code_verifier: String,
+  /// Client-provided PKCE challenge (user has the verifier).
+  user_pkce_code_challenge: Option<String>,
+  /// Whether the server hosts a public "/".
+  has_root: bool,
 }
 
 /// Log users in using external OAuth setting token cookies on success.
@@ -164,19 +175,21 @@ async fn callback_from_oauth_provider_setting_token_cookies(
   state: &AppState,
   cookies: &Cookies,
   oauth_entry: &OAuthEntry,
-  redirect: Option<String>,
-  auth_code: String,
-  tenant_id: Option<String>,
-  server_pkce_code_verifier: String,
-  has_root: bool,
+  CallbackOptions {
+    redirect,
+    auth_code,
+    tenant_id,
+    user_id: _,
+    server_pkce_code_verifier,
+    user_pkce_code_challenge: _,
+    has_root,
+  }: CallbackOptions,
 ) -> Result<Response, AuthError> {
+  // TODO: if user_id was set, this we're linking an existing account that isn't already OAuth, i.e.
+  // we cannot look up by provider id. Instead we need to look up by user id and then update the
+  // user: remove password, set OAuth properties, ... .
   let db_user =
     get_or_create_user(state, oauth_entry, auth_code, server_pkce_code_verifier).await?;
-  let tenant_id: Option<uuid::Uuid> = tenant_id
-    .as_deref()
-    .map(b64_to_uuid)
-    .transpose()
-    .map_err(|_err| AuthError::BadRequest("invalid tenant"))?;
 
   let FreshTokens {
     auth_token_claims: (auth_token_claims, auth_token_ttl),
@@ -235,11 +248,15 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
   state: &AppState,
   cookies: &Cookies,
   oauth_entry: &OAuthEntry,
-  redirect: Option<String>,
-  auth_code: String,
-  tenant: Option<String>,
-  server_pkce_code_verifier: String,
-  user_pkce_code_challenge: Option<String>,
+  CallbackOptions {
+    redirect,
+    auth_code,
+    tenant_id,
+    user_id: _,
+    server_pkce_code_verifier,
+    user_pkce_code_challenge,
+    has_root: _,
+  }: CallbackOptions,
 ) -> Result<Response, AuthError> {
   let (Some(redirect), Some(user_pkce_code_challenge)) = (redirect, user_pkce_code_challenge)
   else {
@@ -251,12 +268,6 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
 
   let db_user =
     get_or_create_user(state, oauth_entry, auth_code, server_pkce_code_verifier).await?;
-  let tenant = tenant
-    .as_deref()
-    .map(b64_to_uuid)
-    .transpose()
-    .map_err(|_err| AuthError::BadRequest("invalid tenant"))?
-    .map(|id| id.into_bytes());
 
   // For the auth_code flow we generate a random code.
   let authorization_code = random_alphanumeric(VERIFICATION_CODE_LENGTH);
@@ -276,7 +287,7 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
       QUERY,
       params!(
         db_user.id,
-        tenant,
+        tenant_id.map(|id| id.into_bytes()),
         authorization_code.clone(),
         user_pkce_code_challenge,
         (Utc::now() + DEFAULT_AUTHORIZATION_CODE_TTL).timestamp(),

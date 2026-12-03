@@ -31,21 +31,27 @@ pub(crate) struct OAuthStateClaims {
   /// The challenge is handed to us by the user. The verifier only lives on the client and is
   /// handed to us later on in /api/auth/v1/token. Importantly, this challenge is completely
   /// independent from the verifier above.
-  #[serde(rename = "challenge")]
+  #[serde(rename = "challenge", skip_serializing_if = "Option::is_none")]
   pub user_pkce_code_challenge: Option<String>,
 
   /// If response type is "code", TrailBase will respond with an auth code rather than a token.
   ///
   /// user can subsequently convert the code with the PKCE verifier to an auth token using the
   /// token endpoint.
-  #[serde(rename = "type")]
+  #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
   pub response_type: Option<ResponseType>,
 
   /// Redirect target.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub redirect_uri: Option<String>,
 
   /// Optional url-safe base64 tenant id.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub tenant: Option<String>,
+
+  /// Optional url-safe base64 user id. Only for linking an existing user to a new OAuth provider.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub user: Option<String>,
 }
 
 #[cfg(test)]
@@ -65,6 +71,7 @@ mod tests {
       response_type: Some(ResponseType::Code),
       redirect_uri: Some("custom-sheme://test".to_string()),
       tenant: None,
+      user: None,
     };
 
     let encoded = state.jwt().encode(&oauth_state).unwrap();
