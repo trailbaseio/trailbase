@@ -36,7 +36,7 @@ pub struct LinkOAuthRequest {
   pub provider: String,
 
   /// We require the old-password.
-  pub old_password: String,
+  pub old_password: Option<String>,
 
   #[serde(flatten)]
   pub params: LinkOAuthParams,
@@ -88,25 +88,35 @@ pub async fn link_oauth_handler(
   )?;
 
   let db_user = user_by_id(&state, &user.id).await?;
-  if db_user.provider_id > 0 {
-    // We don't support relink right now. First unlink then link. We may want to change this in
-    // the future.
-    return Err(AuthError::Precondition("Already an OAuth user"));
+  if db_user.provider_id > 0 && db_user.provider_id == provider.provider() as i64 {
+    // User is already an OAuth account and wants to relink.
+    //
+    // QUESTION: Should we allow re-linking with the same OAuth provider? There isn't really a
+    // strong reason not to but also not sure what the user-case would be :shrug:.
+    return Err(AuthError::Precondition(
+      "relinking with the same provider not supported",
+    ));
   }
 
-  // Validate old password.
-  // TODO: It would probably be good practice to check TOTP as well for users of multi-factor
-  // auth.
-  if let Err(_err) = check_user_password(&db_user, request.old_password).await {
-    const MSG: &str = "invalid `old_password`";
-    if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
-      return Ok(Redirect::to(&format!(
-        "{redirect_uri}?alert={msg}",
-        msg = urlencode(MSG)
-      )));
-    }
-    return Err(AuthError::BadRequest(MSG));
-  };
+  // Validate old password (unless the user is an OAuth user already and wants to relink).
+  if db_user.password_hash.is_some() {
+    let Some(old_password) = request.old_password else {
+      return Err(AuthError::BadRequest("missing `old_password`"));
+    };
+
+    // TODO: It would probably be good practice to check TOTP as well for users of multi-factor
+    // auth.
+    if let Err(_err) = check_user_password(&db_user, old_password).await {
+      const MSG: &str = "invalid `old_password`";
+      if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
+        return Ok(Redirect::to(&format!(
+          "{redirect_uri}?alert={msg}",
+          msg = urlencode(MSG)
+        )));
+      }
+      return Err(AuthError::BadRequest(MSG));
+    };
+  }
 
   let user_identifier = state
     .access_config(|c| c.auth.user_identifier)
