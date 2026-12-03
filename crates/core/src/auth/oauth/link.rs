@@ -235,8 +235,7 @@ pub async fn unlink_oauth_handler(
 
   const QUERY: &str = formatcp!(
     "\
-      UPDATE \"{USER_TABLE}\" \
-      SET \
+      UPDATE \"{USER_TABLE}\" SET \
         password_hash = :new_password_hash, \
         provider_id = 0, \
         provider_user_id = NULL, \

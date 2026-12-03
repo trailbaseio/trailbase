@@ -6,13 +6,13 @@ use const_format::formatcp;
 use oauth2::{AuthorizationCode, PkceCodeVerifier};
 use serde::Deserialize;
 use tower_cookies::Cookies;
-use trailbase_sqlite::params;
+use trailbase_sqlite::{named_params, params};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::AppState;
 use crate::auth::create_external_user::{create_user_for_external_provider, user_by_provider_id};
-use crate::auth::oauth::ReqwestClient;
 use crate::auth::oauth::state::{OAuthStateClaims, ResponseType};
+use crate::auth::oauth::{OAuthUser, ReqwestClient};
 use crate::auth::options::OAuthEntry;
 use crate::auth::tokens::{FreshTokens, mint_new_tokens};
 use crate::auth::user::DbUser;
@@ -21,7 +21,7 @@ use crate::auth::{AuthError, HasRoot};
 use crate::config::proto;
 use crate::constants::{
   AUTHORIZATION_CODE_TABLE, COOKIE_AUTH_TOKEN, COOKIE_OAUTH_STATE, COOKIE_REFRESH_TOKEN,
-  DEFAULT_AUTHORIZATION_CODE_TTL, VERIFICATION_CODE_LENGTH,
+  DEFAULT_AUTHORIZATION_CODE_TTL, USER_TABLE, VERIFICATION_CODE_LENGTH,
 };
 use crate::rand::random_alphanumeric;
 use crate::util::b64_to_uuid;
@@ -179,17 +179,24 @@ async fn callback_from_oauth_provider_setting_token_cookies(
     redirect,
     auth_code,
     tenant_id,
-    user_id: _,
+    user_id,
     server_pkce_code_verifier,
     user_pkce_code_challenge: _,
     has_root,
   }: CallbackOptions,
 ) -> Result<Response, AuthError> {
-  // TODO: if user_id was set, this we're linking an existing account that isn't already OAuth, i.e.
-  // we cannot look up by provider id. Instead we need to look up by user id and then update the
-  // user: remove password, set OAuth properties, ... .
-  let db_user =
-    get_or_create_user(state, oauth_entry, auth_code, server_pkce_code_verifier).await?;
+  let db_user = if let Some(user_id) = user_id {
+    link_existing_user(
+      state,
+      oauth_entry,
+      auth_code,
+      server_pkce_code_verifier,
+      user_id,
+    )
+    .await?
+  } else {
+    get_or_create_user(state, oauth_entry, auth_code, server_pkce_code_verifier).await?
+  };
 
   let FreshTokens {
     auth_token_claims: (auth_token_claims, auth_token_ttl),
@@ -252,12 +259,18 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
     redirect,
     auth_code,
     tenant_id,
-    user_id: _,
+    user_id,
     server_pkce_code_verifier,
     user_pkce_code_challenge,
     has_root: _,
   }: CallbackOptions,
 ) -> Result<Response, AuthError> {
+  if user_id.is_some() {
+    // Linking an existing account with OAuth requires users to already be signed in. No code flow
+    // required, it should have happened when they signed in originally.
+    return Err(AuthError::BadRequest("unexpected linking of existing user"));
+  }
+
   let (Some(redirect), Some(user_pkce_code_challenge)) = (redirect, user_pkce_code_challenge)
   else {
     // The OAuth login handler should have already ensured that both are present in the PKCE
@@ -272,7 +285,7 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
   // For the auth_code flow we generate a random code.
   let authorization_code = random_alphanumeric(VERIFICATION_CODE_LENGTH);
 
-  const QUERY: &str = formatcp!(
+  const INSERT_CODE_QUERY: &str = formatcp!(
     "\
       INSERT INTO \
         '{AUTHORIZATION_CODE_TABLE}' (user, tenant, authorization_code, pkce_code_challenge, expires) \
@@ -284,7 +297,7 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
   let rows_affected = state
     .session_conn()
     .execute(
-      QUERY,
+      INSERT_CODE_QUERY,
       params!(
         db_user.id,
         tenant_id.map(|id| id.into_bytes()),
@@ -314,12 +327,111 @@ async fn callback_from_oauth_provider_using_auth_code_flow(
   };
 }
 
+async fn link_existing_user(
+  state: &AppState,
+  oauth_entry: &OAuthEntry,
+  auth_code: String,
+  server_pkce_code_verifier: String,
+  user_id: uuid::Uuid,
+) -> Result<DbUser, AuthError> {
+  // Call provider's USER_INFO endpoint with the tokens acquired above.
+  let OAuthUser {
+    provider_user_id,
+    provider_id,
+    verified,
+    avatar,
+    ..
+  } = get_user_info(oauth_entry, auth_code, server_pkce_code_verifier).await?;
+  if !verified {
+    return Err(AuthError::BadRequest("External OAuth user unverified"));
+  }
+
+  /// IMPORTANT: We definitely should never update any username.
+  /// QUESTION: Should we update the email address? There could be issues if already claimed by
+  /// another account, e.g. an email-based account that isn't OAuth linked.
+  const UPDATE_USER_QUERY: &str = formatcp!(
+    "\
+      UPDATE \"{USER_TABLE}\" SET \
+        password_hash = NULL, \
+        provider_id = :provider_id, \
+        provider_user_id = :provider_user_id, \
+        provider_avatar_url = :avatar \
+      WHERE  \
+        id = :user_id \
+      RETURNING {columns} \
+    ",
+    columns = DbUser::COLUMNS
+  );
+
+  let db_user: DbUser = state
+    .user_conn()
+    .write_query_row(
+      UPDATE_USER_QUERY,
+      named_params! {
+          ":user_id": user_id.into_bytes(),
+          ":provider_id": provider_id as i64,
+          ":provider_user_id": provider_user_id,
+          ":avatar": avatar,
+      },
+    )
+    .await?
+    .map(DbUser::from_row)
+    .transpose()?
+    .ok_or_else(|| AuthError::Internal("insertion issue".into()))?;
+
+  return Ok(db_user);
+}
+
 async fn get_or_create_user(
   state: &AppState,
   oauth_entry: &OAuthEntry,
   auth_code: String,
   server_pkce_code_verifier: String,
 ) -> Result<DbUser, AuthError> {
+  // Call provider's USER_INFO endpoint with the tokens acquired above.
+  let oauth_user = get_user_info(oauth_entry, auth_code, server_pkce_code_verifier).await?;
+  if !oauth_user.verified {
+    return Err(AuthError::BadRequest("External OAuth user unverified"));
+  }
+
+  // Look-up user in local DB to decide whether to create a new one.
+  if let Some(existing_user) = user_by_provider_id(
+    state.user_conn(),
+    oauth_user.provider_id,
+    oauth_user.provider_user_id.clone(),
+  )
+  .await?
+  {
+    // If user already exists in the local DB, simply return it.
+    //
+    // QUESTION: We may want to update the local user if the email address or avatar-url got out of sync
+    // with external provider. There may be an issue if the email was already claimed by another
+    // account, e.g. an email-based account that isn't OAuth linked.
+    return Ok(existing_user);
+  };
+
+  let user_identifier = state
+    .access_config(|c| c.auth.user_identifier)
+    .and_then(|ui| ui.try_into().ok())
+    .unwrap_or(proto::UserIdentifier::Undefined);
+
+  // Otherwise, create a new user and return that.
+  let db_user =
+    create_user_for_external_provider(state.user_conn(), user_identifier, oauth_user).await?;
+
+  debug_assert!(
+    db_user.unverified_email.is_none(),
+    "newly created OAuth user cannot have unverified email"
+  );
+
+  return Ok(db_user);
+}
+
+async fn get_user_info(
+  oauth_entry: &OAuthEntry,
+  auth_code: String,
+  server_pkce_code_verifier: String,
+) -> Result<OAuthUser, AuthError> {
   let OAuthEntry {
     provider,
     client: oauth_client,
@@ -343,43 +455,7 @@ async fn get_or_create_user(
     })?;
 
   // Call provider's USER_INFO endpoint with the tokens acquired above.
-  let oauth_user = provider.get_user(&http_client, &token_response).await?;
-  if !oauth_user.verified {
-    return Err(AuthError::BadRequest("External OAuth user unverified"));
-  }
-
-  // Look-up user in local DB to decide whether to create a new one.
-  if let Some(existing_user) = user_by_provider_id(
-    state.user_conn(),
-    oauth_user.provider_id,
-    oauth_user.provider_user_id.clone(),
-  )
-  .await?
-  {
-    // If user already exists in the local DB, simply return it.
-    //
-    // TODO: We should probably update the local user if got out of sync, e.g. email changed with
-    // external provider.
-    return Ok(existing_user);
-  };
-
-  let user_identifier = state
-    .access_config(|c| c.auth.user_identifier)
-    .and_then(|ui| ui.try_into().ok())
-    .unwrap_or(proto::UserIdentifier::Undefined);
-
-  // Otherwise, create a new user and return that.
-  let db_user =
-    create_user_for_external_provider(state.user_conn(), user_identifier, oauth_user).await?;
-
-  // This should never happen. We only ever create a new local user here for verified users above.
-  if !db_user.unverified_email.is_none() {
-    return Err(AuthError::Internal(
-      "OAuth users are expected to be verified".into(),
-    ));
-  }
-
-  return Ok(db_user);
+  return provider.get_user(&http_client, &token_response).await;
 }
 
 // Unset the "Referer" on final redirect to not leak a user's provider to an arbitrary redirect
