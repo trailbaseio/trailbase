@@ -305,7 +305,7 @@ class ClientImpl implements Client {
       // a Client synchronously from invalid tokens. We may want to consider
       // offering a safer async initializer to avoid "racy" behavior. Especially,
       // when the auth token is valid while the session has already been closed.
-      this.checkAuthStatus()
+      checkAuthStatus(this)
         .then((tokens) => {
           if (tokens === undefined) {
             // In this case, the auth state has changed, so we should invoke the callback.
@@ -568,28 +568,8 @@ class ClientImpl implements Client {
     await this.refreshAuthToken({ force: true });
   }
 
-  /// This will call the status endpoint, which validates any provided tokens
-  /// but also hoists any tokens provided as cookies into a JSON response.
-  private async checkAuthStatus(): Promise<Tokens | undefined> {
-    const response = await this.fetch(`${authApiBasePath}/status`, {
-      throwOnError: false,
-    });
-    if (response.ok) {
-      const status: LoginStatusResponse = await response.json();
-      const auth_token = status.auth_token;
-      if (auth_token) {
-        return {
-          auth_token,
-          refresh_token: status.refresh_token,
-          csrf_token: status.csrf_token,
-        };
-      }
-    }
-    return undefined;
-  }
-
   public async checkCookies(): Promise<Tokens | undefined> {
-    const tokens = await this.checkAuthStatus();
+    const tokens = await checkAuthStatus(this);
     if (tokens) {
       const newState = buildTokenState(tokens);
       this.setTokenState(newState);
@@ -738,6 +718,26 @@ async function refreshTokensImpl(
   }
 }
 
+/// This will call the status endpoint, which validates any provided tokens
+/// but also hoists any tokens provided as cookies into a JSON response.
+async function checkAuthStatus(client: Client): Promise<Tokens | undefined> {
+  const response = await client.fetch(`${authApiBasePath}/status`, {
+    throwOnError: false,
+  });
+  if (response.ok) {
+    const status: LoginStatusResponse = await response.json();
+    const auth_token = status.auth_token;
+    if (auth_token) {
+      return {
+        auth_token,
+        refresh_token: status.refresh_token,
+        csrf_token: status.csrf_token,
+      };
+    }
+  }
+  return undefined;
+}
+
 function headers(tokens?: Tokens): Record<string, string> {
   if (tokens) {
     const { auth_token, refresh_token, csrf_token } = tokens;
@@ -759,3 +759,5 @@ function headers(tokens?: Tokens): Record<string, string> {
 
 const authApiBasePath = "/api/auth/v1";
 const transactionApiBasePath = "/api/transaction/v1/execute";
+
+export const exportedForTesting = isDev ? { checkAuthStatus } : undefined;
