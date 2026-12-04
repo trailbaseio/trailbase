@@ -5,8 +5,10 @@ use compact_str::{CompactString, ToCompactString};
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, errors::Error as JwtError};
+use jsonwebtoken::errors::{Error as JwtError, ErrorKind as JwtErrorKind, new_error};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_repr::{Deserialize_repr, Serialize_repr};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tokio::fs;
@@ -27,15 +29,17 @@ pub enum JwtHelperError {
   PKCS8Spki(#[from] ed25519_dalek::pkcs8::spki::Error),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize_repr, Deserialize_repr)]
 #[repr(u8)]
-enum TokenType {
-  #[allow(unused)]
-  Unknown,
-  Auth,
-  PendingAuth,
-  ResetPassword,
-  ChangeEmail,
-  VerifyEmail,
+pub enum TokenType {
+  #[default]
+  Unknown = 0,
+  Auth = 1,
+  PendingAuth = 2,
+  ResetPassword = 3,
+  ChangeEmail = 4,
+  VerifyEmail = 5,
+  UnlinkOAuth = 6,
 }
 
 /// The actual "AuthToken" used for signed-in users.
@@ -50,7 +54,7 @@ pub struct AuthTokenClaims {
   pub exp: i64,
 
   /// Token type, e.g. auth, change password, ... see `TokenType`.
-  pub r#type: u8,
+  pub r#type: TokenType,
 
   /// Is admin user.
   ///
@@ -71,12 +75,15 @@ pub struct AuthTokenClaims {
   pub provider: u8,
 
   /// E-mail address of the [sub].
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub email: Option<CompactString>,
 
   /// Optional username.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub username: Option<CompactString>,
 
   /// Url-safe Base64 encoded id of the active tenant.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub tenant: Option<Tenant>,
 
   /// CSRF random token. Requiring that the client echos this random token back on a non-cookie,
@@ -97,7 +104,7 @@ impl AuthTokenClaims {
       sub: id_to_b64(&db_user.id).to_compact_string(),
       exp: (now + *auth_token_ttl).timestamp(),
       iat: now.timestamp(),
-      r#type: TokenType::Auth as u8,
+      r#type: TokenType::Auth,
       admin: db_user.admin,
       mfa: db_user.totp_secret.is_some(),
       provider: db_user.provider_id as u8,
@@ -110,14 +117,13 @@ impl AuthTokenClaims {
 
   pub fn from_auth_token(jwt: &JwtHelper, auth_token: &str) -> Result<Self, JwtError> {
     let claims = jwt.decode::<Self>(auth_token)?;
-    assert_eq!(claims.r#type, TokenType::Auth as u8);
+    check_token_type_eq(TokenType::Auth, claims.r#type)?;
     return Ok(claims);
   }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[repr(u8)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(PartialEq))]
 pub enum AuthMethod {
   #[serde(rename = "pw")]
   Password,
@@ -137,7 +143,7 @@ pub struct PendingAuthTokenClaims {
   pub exp: i64,
 
   // Token type.
-  pub r#type: u8,
+  pub r#type: TokenType,
 
   /// Auth method used for initiating the MFA, i.e. "first factor".
   pub method: AuthMethod,
@@ -150,14 +156,14 @@ impl PendingAuthTokenClaims {
     return Self {
       sub: uuid_to_b64(&user_id),
       exp: (now + expires_in).timestamp(),
-      r#type: TokenType::PendingAuth as u8,
+      r#type: TokenType::PendingAuth,
       method: AuthMethod::Password,
     };
   }
 
   pub fn from_pending_auth_token(jwt: &JwtHelper, token: &str) -> Result<Self, JwtError> {
     let claims = jwt.decode::<Self>(token)?;
-    assert_eq!(claims.r#type, TokenType::PendingAuth as u8);
+    check_token_type_eq(TokenType::PendingAuth, claims.r#type)?;
     return Ok(claims);
   }
 }
@@ -171,7 +177,7 @@ pub struct PasswordResetTokenClaims {
   pub exp: i64,
 
   // Token type.
-  pub r#type: u8,
+  pub r#type: TokenType,
 }
 
 impl PasswordResetTokenClaims {
@@ -181,13 +187,13 @@ impl PasswordResetTokenClaims {
     return Self {
       sub: email.to_string(),
       exp: (now + expires_in).timestamp(),
-      r#type: TokenType::ResetPassword as u8,
+      r#type: TokenType::ResetPassword,
     };
   }
 
   pub fn from_password_reset_token(jwt: &JwtHelper, token: &str) -> Result<Self, JwtError> {
     let claims = jwt.decode::<Self>(token)?;
-    assert_eq!(claims.r#type, TokenType::ResetPassword as u8);
+    check_token_type_eq(TokenType::ResetPassword, claims.r#type)?;
     return Ok(claims);
   }
 }
@@ -201,7 +207,7 @@ pub struct EmailVerificationTokenClaims {
   pub exp: i64,
 
   // Token type.
-  pub r#type: u8,
+  pub r#type: TokenType,
 
   pub email: String,
 }
@@ -213,14 +219,14 @@ impl EmailVerificationTokenClaims {
     return Self {
       sub: uuid_to_b64(user_id),
       exp: (now + expires_in).timestamp(),
-      r#type: TokenType::VerifyEmail as u8,
+      r#type: TokenType::VerifyEmail,
       email,
     };
   }
 
   pub fn decode(jwt: &JwtHelper, token: &str) -> Result<Self, JwtError> {
     let claims = jwt.decode::<Self>(token)?;
-    assert_eq!(claims.r#type, TokenType::VerifyEmail as u8);
+    check_token_type_eq(TokenType::VerifyEmail, claims.r#type)?;
     return Ok(claims);
   }
 }
@@ -234,7 +240,7 @@ pub struct EmailChangeTokenClaims {
   pub exp: i64,
 
   // Token type.
-  pub r#type: u8,
+  pub r#type: TokenType,
 
   pub old_email: String,
   pub new_email: String,
@@ -252,7 +258,7 @@ impl EmailChangeTokenClaims {
     return Self {
       sub: uuid_to_b64(user_id),
       exp: (now + expires_in).timestamp(),
-      r#type: TokenType::ChangeEmail as u8,
+      r#type: TokenType::ChangeEmail,
       old_email,
       new_email,
     };
@@ -260,7 +266,37 @@ impl EmailChangeTokenClaims {
 
   pub fn decode(jwt: &JwtHelper, token: &str) -> Result<Self, JwtError> {
     let claims = jwt.decode::<Self>(token)?;
-    assert_eq!(claims.r#type, TokenType::ChangeEmail as u8);
+    check_token_type_eq(TokenType::ChangeEmail, claims.r#type)?;
+    return Ok(claims);
+  }
+}
+
+// Password reset token.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnlinkOAuthTokenClaims {
+  /// Url-safe Base64 encoded id of the current user.
+  pub sub: String,
+  /// Expiration timestamp
+  pub exp: i64,
+
+  // Token type.
+  pub r#type: TokenType,
+}
+
+impl UnlinkOAuthTokenClaims {
+  pub fn new(user_id: &uuid::Uuid, expires_in: chrono::Duration) -> Self {
+    let now = chrono::Utc::now();
+
+    return Self {
+      sub: uuid_to_b64(user_id),
+      exp: (now + expires_in).timestamp(),
+      r#type: TokenType::UnlinkOAuth,
+    };
+  }
+
+  pub fn from_unlink_oauth_token(jwt: &JwtHelper, token: &str) -> Result<Self, JwtError> {
+    let claims = jwt.decode::<Self>(token)?;
+    check_token_type_eq(TokenType::UnlinkOAuth, claims.r#type)?;
     return Ok(claims);
   }
 }
@@ -380,6 +416,17 @@ pub(crate) fn test_jwt_helper() -> JwtHelper {
   return JwtHelper::new(private_key, public_key).unwrap();
 }
 
+#[inline]
+fn check_token_type_eq(expected: TokenType, got: TokenType) -> Result<(), JwtError> {
+  if expected != got {
+    return Err(new_error(JwtErrorKind::InvalidToken));
+  }
+  return Ok(());
+}
+
+const PRIVATE_KEY_FILE: &str = "private_key.pem";
+const PUBLIC_KEY_FILE: &str = "public_key.pem";
+
 #[cfg(test)]
 mod tests {
   use compact_str::ToCompactString;
@@ -419,7 +466,15 @@ mod tests {
     );
     assert!(AuthTokenClaims::from_auth_token(&jwt, &pending_auth_token).is_err())
   }
-}
 
-const PRIVATE_KEY_FILE: &str = "private_key.pem";
-const PUBLIC_KEY_FILE: &str = "public_key.pem";
+  #[test]
+  fn test_token_type_u8_encoding() {
+    let token = PasswordResetTokenClaims::new("test@test.org", chrono::Duration::minutes(10));
+    let serde_json::Value::Object(obj) = serde_json::to_value(&token).unwrap() else {
+      panic!("not an object");
+    };
+
+    let expected = TokenType::ResetPassword as u8;
+    assert_eq!(serde_json::json!(expected), *obj.get("type").unwrap())
+  }
+}

@@ -7,6 +7,7 @@ pub(crate) mod providers;
 mod reqwest_client;
 pub(crate) mod simple_provider;
 mod state;
+mod unlink;
 
 #[cfg(test)]
 mod oauth_test;
@@ -33,5 +34,6 @@ pub fn oauth_router() -> OpenApiRouter<AppState> {
       callback::callback_from_external_auth_provider_post
     ))
     .routes(routes!(link::link_oauth_handler))
-    .routes(routes!(link::unlink_oauth_handler));
+    .routes(routes!(unlink::unlink_oauth_request_handler))
+    .routes(routes!(unlink::unlink_oauth_confirm_handler));
 }

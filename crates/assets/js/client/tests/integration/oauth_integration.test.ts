@@ -1,5 +1,5 @@
 import { expect, test, inject } from "vitest";
-import type { LinkOAuthRequest, UnlinkOAuthRequest } from "trailbase-bindings";
+import type { LinkOAuthRequest } from "trailbase-bindings";
 
 import { serverAddress, serverPort } from "../util";
 import { Client, initClient, exportedForTesting } from "../../src/client";
@@ -78,61 +78,65 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
   const password = "secret!1!!";
 
   try {
-    await unlinkOAuth(client, {
-      new_password: password,
-      new_password_repeat: password,
-      redirect_uri: null,
-      err_redirect_uri: null,
-    });
+    // TODO WIP: We're turning unlinking into a two-step process via email token.
+    //
+    // await unlinkOAuth(client, {
+    //   new_password: password,
+    //   new_password_repeat: password,
+    //   redirect_uri: null,
+    //   err_redirect_uri: null,
+    // });
+    //
+    // await client.logout();
+    // expect(client.tokens()).toBeUndefined();
+    // await client.login(expectedEmail, password);
+    // expect(await checkAuthStatus(client)).not.toBeUndefined();
 
-    await client.logout();
-    expect(client.tokens()).toBeUndefined();
-    await client.login(expectedEmail, password);
-    expect(await checkAuthStatus(client)).not.toBeUndefined();
-
+    // TODO WIP: relinking requires unlinking first.
+    //
     // Triggers redirect to external OAuth provider.
-    const linkResp = await startLinkingOAuth(client, {
-      provider: providerName,
-      old_password: password,
-      redirect_uri: null,
-      err_redirect_uri: null,
-    });
-
-    expect(linkResp.status).toBe(303);
-    const location = linkResp.headers.get("location")!;
-    expect(location).toContain(`http://localhost:${address.port}/authorize`);
-
-    const authorize = await fetch(location, { redirect: "manual" });
-    expect(authorize.status).toBe(302);
-
-    const callbackUrl = authorize.headers.get("location")!;
-    expect(callbackUrl).contains(expected);
-
-    const callback = await fetch(
-      callbackUrl.replace(expected, `http://${serverAddress()}`),
-      {
-        redirect: "manual",
-        credentials: "include",
-        headers: {
-          // Forward "auth_stat" cookie.
-          cookie: linkResp.headers.getSetCookie()[0],
-        },
-      },
-    );
-
-    expect(callback.status, await callback.text()).toBe(200);
-    // expect(callback.status, await callback.text()).toBe(303);
-    // expect(callback.headers.get("location")).toBe(redirectUri);
-    const newCookies = extractSetCookies(callback);
-
-    // Make sure we're un-setting the ephemeral state cookie.
-    expect(newCookies["auth_state"]).toBeUndefined();
-
-    const authToken = newCookies["auth_token"];
-    expect(authToken).to.be.a("string").and.match(/^ey.*/);
-
-    const refreshToken = newCookies["refresh_token"];
-    expect(refreshToken).to.be.a("string").and.to.not.equal("");
+    // const linkResp = await startLinkingOAuth(client, {
+    //   provider: providerName,
+    //   old_password: password,
+    //   redirect_uri: null,
+    //   err_redirect_uri: null,
+    // });
+    //
+    // expect(linkResp.status).toBe(303);
+    // const location = linkResp.headers.get("location")!;
+    // expect(location).toContain(`http://localhost:${address.port}/authorize`);
+    //
+    // const authorize = await fetch(location, { redirect: "manual" });
+    // expect(authorize.status).toBe(302);
+    //
+    // const callbackUrl = authorize.headers.get("location")!;
+    // expect(callbackUrl).contains(expected);
+    //
+    // const callback = await fetch(
+    //   callbackUrl.replace(expected, `http://${serverAddress()}`),
+    //   {
+    //     redirect: "manual",
+    //     credentials: "include",
+    //     headers: {
+    //       // Forward "auth_stat" cookie.
+    //       cookie: linkResp.headers.getSetCookie()[0],
+    //     },
+    //   },
+    // );
+    //
+    // expect(callback.status, await callback.text()).toBe(200);
+    // // expect(callback.status, await callback.text()).toBe(303);
+    // // expect(callback.headers.get("location")).toBe(redirectUri);
+    // const newCookies = extractSetCookies(callback);
+    //
+    // // Make sure we're un-setting the ephemeral state cookie.
+    // expect(newCookies["auth_state"]).toBeUndefined();
+    //
+    // const authToken = newCookies["auth_token"];
+    // expect(authToken).to.be.a("string").and.match(/^ey.*/);
+    //
+    // const refreshToken = newCookies["refresh_token"];
+    // expect(refreshToken).to.be.a("string").and.to.not.equal("");
   } finally {
     // Make sure the next time the test runs, the user is wiped and logging in
     // via OAuth creates the user anew. Otherwise, a straggling unlinked user
@@ -154,15 +158,15 @@ async function startLinkingOAuth(
   });
 }
 
-async function unlinkOAuth(
-  client: Client,
-  req: UnlinkOAuthRequest,
-): Promise<void> {
-  await client.fetch(`${authApiBasePath}/oauth/unlink`, {
-    method: "POST",
-    body: JSON.stringify(req),
-  });
-}
+// async function unlinkOAuth(
+//   client: Client,
+//   req: UnlinkOAuthRequest,
+// ): Promise<void> {
+//   await client.fetch(`${authApiBasePath}/oauth/unlink`, {
+//     method: "POST",
+//     body: JSON.stringify(req),
+//   });
+// }
 
 interface Cookie {
   name: string;
