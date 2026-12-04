@@ -39,14 +39,17 @@ pub async fn logout_handler(
   Query(query): Query<LogoutParams>,
   Extension(HasRoot(has_root)): Extension<HasRoot>,
   content_type: Option<TypedHeader<headers::ContentType>>,
-  user: User,
+  user: Option<User>,
   cookies: Cookies,
 ) -> Result<Response, AuthError> {
   let redirect_uri = validate_redirect(&state, query.redirect_uri)?;
 
-  delete_all_sessions_for_user(state.session_conn(), user.id).await?;
+  // If the user wasn't logged in to start with, we simply redirect for more robus UI flows.
+  if let Some(user) = user {
+    delete_all_sessions_for_user(state.session_conn(), user.id).await?;
 
-  remove_all_cookies(&cookies);
+    remove_all_cookies(&cookies);
+  }
 
   if let Some(redirect) = redirect_uri {
     return Ok(Redirect::to(&redirect).into_response());

@@ -9,7 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::app_state::AppState;
 use crate::auth::password::{check_user_password, hash_password, validate_password_policy};
-use crate::auth::util::{user_by_id, validate_redirect};
+use crate::auth::util::{delete_all_sessions_for_user, user_by_id, validate_redirect};
 use crate::auth::{AuthError, User};
 use crate::constants::USER_TABLE;
 use crate::extract::Either;
@@ -26,10 +26,17 @@ pub(crate) struct ChangePasswordParams {
 #[derive(Debug, Default, Deserialize, ToSchema, TS)]
 #[ts(export)]
 pub struct ChangePasswordRequest {
-  // We require the old-password.
+  /// The user's current password. We require the old password to avoid stolen tokens to be
+  /// sufficient to change the password.
   pub old_password: String,
+
+  /// The requested new password (plus repeat for from inputs).
   pub new_password: String,
   pub new_password_repeat: Option<String>,
+
+  /// Whether changing the password should also invalidate all sessions (OWASP 3.3.3). Defaults to
+  /// true.
+  pub invalidate_sessions: Option<bool>,
 
   #[serde(flatten)]
   pub params: ChangePasswordParams,
@@ -134,6 +141,10 @@ pub async fn change_password_handler(
   return match rows_affected {
     0 => Err(AuthError::BadRequest("Invalid old password")),
     1 => {
+      if request.invalidate_sessions.unwrap_or(true) {
+        delete_all_sessions_for_user(state.session_conn(), user.id).await?;
+      }
+
       if let Some(ref redirect) = redirect_uri {
         Ok(
           Redirect::to(&format!(

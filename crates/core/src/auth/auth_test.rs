@@ -512,7 +512,7 @@ async fn test_auth_password_login_flow_with_pkce() {
     Query(LogoutParams::default()),
     Extension(HasRoot(false)),
     None,
-    user.clone(),
+    Some(user.clone()),
     Cookies::default(),
   )
   .await
@@ -629,7 +629,7 @@ async fn test_auth_password_login_flow_without_pkce() {
     Query(LogoutParams::default()),
     Extension(HasRoot(false)),
     None,
-    user.clone(),
+    Some(user.clone()),
     Cookies::default(),
   )
   .await
@@ -854,7 +854,7 @@ async fn test_auth_reset_password_flow() {
     Query(LogoutParams::default()),
     Extension(HasRoot(false)),
     None,
-    user.clone(),
+    Some(user.clone()),
     Cookies::default(),
   )
   .await
@@ -1190,7 +1190,7 @@ async fn test_auth_change_username_and_unset_email_flow() {
     Query(LogoutParams::default()),
     Extension(HasRoot(false)),
     None,
-    user.clone(),
+    Some(user.clone()),
     Cookies::default(),
   )
   .await
