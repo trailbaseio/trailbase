@@ -6,7 +6,7 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-kb-theme=dark], [data-kb-theme=dark] *));
 
 :root {
-  --background: hsl(0 0% 100%);
+  --background: hsl(210 40% 98%);
   --foreground: hsl(240 10% 3.9%);
 
   --muted: hsl(240 4.8% 95.9%);
@@ -22,7 +22,6 @@
   --card-foreground: hsl(240 10% 3.9%);
 
   --primary: hsl(199 100% 33%);
-  /* --primary: 240 5.9% 10%; */
   --primary-foreground: hsl(0 0% 98%);
 
   --secondary: hsl(240 4.8% 95.9%);
@@ -44,18 +43,30 @@
   --error-foreground: hsl(0 84% 60%);
 
   --ring: hsl(240 5.9% 10%);
+
+  --sidebar: hsl(0 0% 98%);
+  --sidebar-foreground: hsl(240 5.3% 26.1%);
+  --sidebar-primary: hsl(240 5.9% 10%);
+  --sidebar-primary-foreground: hsl(0 0% 98%);
+  --sidebar-accent: hsl(240 4.8% 95.9%);
+  --sidebar-accent-foreground: hsl(240 5.9% 10%);
+  --sidebar-border: hsl(220 13% 91%);
+  --sidebar-ring: hsl(217.2 91.2% 59.8%);
 }
 
 .dark,
 [data-kb-theme="dark"] {
-  --background: hsl(240 10% 3.9%);
+  /* --background: hsl(240 10% 3.9%); */
+  --background: hsl(215 28% 10%);
   --foreground: hsl(0 0% 98%);
 
   --muted: hsl(240 3.7% 15.9%);
   --muted-foreground: hsl(240 5% 64.9%);
 
-  --accent: hsl(240 3.7% 15.9%);
-  --accent-foreground: hsl(0 0% 98%);
+  /* --accent: hsl(240 3.7% 15.9%); */
+  /* --accent-foreground: hsl(0 0% 98%); */
+  --accent: hsl(215 25% 16%);
+  --accent-foreground: hsl(210 40% 98%);
 
   --popover: hsl(240 10% 3.9%);
   --popover-foreground: hsl(0 0% 98%);
@@ -66,13 +77,16 @@
   --card: hsl(240 10% 3.9%);
   --card-foreground: hsl(0 0% 98%);
 
-  --primary: hsl(0 0% 98%);
+  /* --primary: hsl(0 0% 98%); */
+  /* --primary: hsl(199 100% 33%); */
+  --primary: #34b7f4;
   --primary-foreground: hsl(240 5.9% 10%);
 
   --secondary: hsl(240 3.7% 15.9%);
   --secondary-foreground: hsl(0 0% 98%);
 
-  --destructive: hsl(0 62.8% 30.6%);
+  /* --destructive: hsl(0 62.8% 30.6%); */
+  --destructive: #9d2525;
   --destructive-foreground: hsl(0 0% 98%);
 
   --info: hsl(204 94% 94%);
@@ -85,6 +99,15 @@
   --error-foreground: hsl(0 84% 60%);
 
   --ring: hsl(240 4.9% 83.9%);
+
+  --sidebar: hsl(240 5.9% 10%);
+  --sidebar-foreground: hsl(240 4.8% 95.9%);
+  --sidebar-primary: hsl(224.3 76.3% 48%);
+  --sidebar-primary-foreground: hsl(0 0% 100%);
+  --sidebar-accent: hsl(240 3.7% 15.9%);
+  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
+  --sidebar-border: hsl(240 3.7% 15.9%);
+  --sidebar-ring: hsl(217.2 91.2% 59.8%);
 }
 
 @theme {
