@@ -255,6 +255,9 @@ pub async fn unlink_oauth_handler(
     "
   );
 
+  // FIXME: We need to turn this into a 2-step process: request unlink + JWT email => unlink.
+  // Otherwise w/o an old-password to validate against, a stolen token would be enough to capture a
+  // users account, i.e. change the password making it inaccessible and unrecoverable for the owner.
   let rows_affected = state
     .user_conn()
     .execute(
