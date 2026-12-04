@@ -1,3 +1,10 @@
+## v0.37.4
+
+- Provide an option to invalidate user session on password change to satisfy OWASP 3.3.3 L2+. Suggested by Rathnadeepan 🙏.
+  - This was already possible but required a separate invocation of the logout API.
+- Bring amdin UI color scheme back to auth UI.
+- Update dependencies.
+
 ## v0.37.3
 
 - Support change-subscriptions for multi-tenant APIs.
