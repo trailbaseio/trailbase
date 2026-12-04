@@ -98,7 +98,7 @@ export * from './TestEmailRequest';
 export * from './TransactionResponse';
 export * from './TransactionResult';
 export * from './UniqueConstraint';
-export * from './UnlinkOAuthRequest';
+export * from './UnlinkOAuthConfirmRequest';
 export * from './UpdateRowRequest';
 export * from './UpdateUserRequest';
 export * from './UserJson';
