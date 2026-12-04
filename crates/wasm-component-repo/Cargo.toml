@@ -17,7 +17,7 @@ serde = { workspace = true }
 trailbase-build = { workspace = true }
 trailbase-wasm-common = { workspace = true }
 url = "2.5.9"
-wit-component = "0.263.0"
+wit-component = "0.264.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
