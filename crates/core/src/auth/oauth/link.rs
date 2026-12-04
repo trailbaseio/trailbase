@@ -1,23 +1,20 @@
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::Redirect;
 use chrono::Duration;
-use const_format::formatcp;
 use oauth2::{CsrfToken, PkceCodeChallenge, Scope};
 use serde::Deserialize;
 use tower_cookies::Cookies;
-use trailbase_sqlite::named_params;
 use ts_rs::TS;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::app_state::AppState;
 use crate::auth::oauth::state::OAuthStateClaims;
 use crate::auth::options::OAuthEntry;
-use crate::auth::password::{check_user_password, hash_password, validate_password_policy};
+use crate::auth::password::check_user_password;
 use crate::auth::util::{SameSite, new_cookie, user_by_id, validate_redirect};
 use crate::auth::{AuthError, User};
 use crate::config::proto;
-use crate::constants::{COOKIE_OAUTH_STATE, USER_TABLE};
+use crate::constants::COOKIE_OAUTH_STATE;
 use crate::extract::Either;
 use crate::util::{urlencode, uuid_to_b64};
 
@@ -166,129 +163,6 @@ pub async fn link_oauth_handler(
   ));
 
   Ok(Redirect::to(authorize_url.as_str()))
-}
-
-type UnlinkOAuthParams = LinkOAuthParams;
-
-#[derive(Debug, Default, Deserialize, ToSchema, TS)]
-#[ts(export)]
-pub struct UnlinkOAuthRequest {
-  pub new_password: String,
-  pub new_password_repeat: Option<String>,
-
-  #[serde(flatten)]
-  pub params: UnlinkOAuthParams,
-}
-
-/// Unlink an OAuth account and turn it into a password-based account.
-#[utoipa::path(
-  post,
-  path = "/oauth/unlink",
-  tag = "auth",
-  params(UnlinkOAuthParams),
-  request_body = UnlinkOAuthRequest,
-  responses(
-    (status = 200, description = "Success, when redirect_uri not present."),
-    (status = 303, description = "Success, when redirect_uri present."),
-  )
-)]
-pub async fn unlink_oauth_handler(
-  State(state): State<AppState>,
-  Query(query): Query<UnlinkOAuthParams>,
-  user: User,
-  either_request: Either<UnlinkOAuthRequest>,
-) -> Result<Response, AuthError> {
-  if state.demo_mode() {
-    return Err(AuthError::BadRequest("Disallowed in demo"));
-  }
-
-  let (request, json) = match either_request {
-    Either::Json(req) => (req, true),
-    Either::Multipart(req, _) => (req, false),
-    Either::Form(req) => (req, false),
-  };
-
-  let redirect_uri = validate_redirect(&state, query.redirect_uri.or(request.params.redirect_uri))?;
-  let err_redirect_uri = validate_redirect(
-    &state,
-    query.err_redirect_uri.or(request.params.err_redirect_uri),
-  )?;
-
-  if let Err(err) = validate_password_policy(
-    &request.new_password,
-    request
-      .new_password_repeat
-      .as_ref()
-      .unwrap_or(&request.new_password),
-    state.auth_options().password_options(),
-  ) {
-    if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
-      return Ok(
-        Redirect::to(&format!(
-          "{redirect_uri}?alert={msg}",
-          msg = urlencode(&err.to_string())
-        ))
-        .into_response(),
-      );
-    }
-    return Err(err);
-  }
-
-  let db_user = user_by_id(&state, &user.id).await?;
-  if db_user.provider_id == 0 {
-    return Err(AuthError::Precondition(
-      "Not an OAuth user. Use change-password to reset your password.",
-    ));
-  }
-
-  let new_password_hash = hash_password(request.new_password).await?;
-
-  const QUERY: &str = formatcp!(
-    "\
-      UPDATE \"{USER_TABLE}\" SET \
-        password_hash = :new_password_hash, \
-        provider_id = 0, \
-        provider_user_id = NULL, \
-        provider_avatar_url = NULL \
-      WHERE  \
-        id = :user_id \
-    "
-  );
-
-  // FIXME: We need to turn this into a 2-step process: request unlink + JWT email => unlink.
-  // Otherwise w/o an old-password to validate against, a stolen token would be enough to capture a
-  // users account, i.e. change the password making it inaccessible and unrecoverable for the owner.
-  let rows_affected = state
-    .user_conn()
-    .execute(
-      QUERY,
-      named_params! {
-        ":user_id": user.id.into_bytes(),
-        ":new_password_hash": new_password_hash,
-      },
-    )
-    .await?;
-
-  return match rows_affected {
-    0 => {
-      // Stale tokens for deleted user?
-      Err(AuthError::NotFound)
-    }
-    1 => {
-      if let Some(ref redirect) = redirect_uri {
-        Ok(
-          Redirect::to(&format!(
-            "{redirect}?alert={msg}",
-            msg = urlencode("account unlinked")
-          ))
-          .into_response(),
-        )
-      } else {
-        Ok((StatusCode::OK, "account unlinked").into_response())
-      }
-    }
-    _ => panic!("multiple users affected: {rows_affected}: broken query?"),
-  };
 }
 
 const STATE_TTL: Duration = Duration::minutes(5);
