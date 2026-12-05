@@ -57,17 +57,18 @@ pub(crate) async fn auth_code_to_token_handler(
 
   const AUTH_CODE_QUERY: &str = formatcp!(
     "\
-      SELECT user, tenant FROM '{AUTHORIZATION_CODE_TABLE}' \
+      DELETE FROM '{AUTHORIZATION_CODE_TABLE}' \
       WHERE \
         authorization_code = $1 \
           AND pkce_code_challenge = $2 \
           AND expires > UNIXEPOCH() \
+      RETURNING user, tenant \
     "
   );
 
   let Some((user_id, tenant_id)) = state
     .session_conn()
-    .call_reader(
+    .call_writer(
       |mut conn| -> Result<Option<([u8; 16], Option<[u8; 16]>)>, trailbase_sqlite::Error> {
         let row = conn.query_row(
           AUTH_CODE_QUERY,

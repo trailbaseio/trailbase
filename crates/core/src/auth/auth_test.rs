@@ -482,16 +482,32 @@ async fn test_auth_password_login_flow_with_pkce() {
   // using  the "auth code" + "code verifier".
   assert!(!session_exists(&state, user.id).await);
 
-  // And now upgrade to tokens, i.e. complete log-in.
-  let Json(token_response): Json<TokenResponse> = auth_code_to_token_handler(
-    State(state.clone()),
-    Json(AuthCodeToTokenRequest {
-      authorization_code: Some(auth_code.as_str().to_string()),
-      pkce_code_verifier: Some(pkce_code_verifier.secret().to_string()),
-    }),
-  )
-  .await
-  .unwrap();
+  // A wrong verifier must leave the code available for the legitimate client.
+  let exchange = |verifier: String| {
+    auth_code_to_token_handler(
+      State(state.clone()),
+      Json(AuthCodeToTokenRequest {
+        authorization_code: Some(auth_code.as_str().to_string()),
+        pkce_code_verifier: Some(verifier),
+      }),
+    )
+  };
+  assert!(matches!(
+    exchange("wrong verifier".into()).await,
+    Err(AuthError::NotFound)
+  ));
+
+  // Exactly one request can consume the code, even when exchanges overlap.
+  let verifier = pkce_code_verifier.secret().to_string();
+  let (first, second) = tokio::join!(exchange(verifier.clone()), exchange(verifier.clone()));
+  let Json(token_response): Json<TokenResponse> = match (first, second) {
+    (Ok(tokens), Err(AuthError::NotFound)) | (Err(AuthError::NotFound), Ok(tokens)) => tokens,
+    (first, second) => panic!(
+      "expected exactly one successful exchange, got success flags {:?}",
+      (first.is_ok(), second.is_ok())
+    ),
+  };
+  assert!(matches!(exchange(verifier).await, Err(AuthError::NotFound)));
 
   assert!(token_response.refresh_token != "");
   assert!(token_response.csrf_token != "");
