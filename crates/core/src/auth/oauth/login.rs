@@ -54,16 +54,21 @@ pub(crate) async fn login_with_external_auth_provider(
   let (server_pkce_code_challenge, server_pkce_code_verifier) =
     PkceCodeChallenge::new_random_sha256();
 
-  let (authorize_url, csrf_state) = oauth_client
+  let authorize_request = oauth_client
     .authorize_url(CsrfToken::new_random)
     .add_scopes(
       provider
         .oauth_scopes(user_identifier)
         .into_iter()
         .map(Scope::new),
-    )
-    .set_pkce_challenge(server_pkce_code_challenge)
-    .url();
+    );
+  let (authorize_url, csrf_state) = if provider.uses_provider_pkce() {
+    authorize_request
+      .set_pkce_challenge(server_pkce_code_challenge)
+      .url()
+  } else {
+    authorize_request.url()
+  };
 
   let oauth_state = match login_params {
     LoginParams::Password {

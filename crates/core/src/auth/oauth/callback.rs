@@ -3,7 +3,6 @@ use axum::http::{self, HeaderName, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use chrono::Utc;
 use const_format::formatcp;
-use oauth2::{AuthorizationCode, PkceCodeVerifier};
 use serde::Deserialize;
 use tower_cookies::Cookies;
 use trailbase_sqlite::params;
@@ -11,7 +10,6 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::AppState;
 use crate::auth::create_external_user::{create_user_for_external_provider, user_by_provider_id};
-use crate::auth::oauth::ReqwestClient;
 use crate::auth::oauth::state::{OAuthStateClaims, ResponseType};
 use crate::auth::options::OAuthEntry;
 use crate::auth::tokens::{FreshTokens, mint_new_tokens};
@@ -321,15 +319,14 @@ async fn get_or_create_user(
     .build()
     .map_err(|err| AuthError::Internal(err.into()))?;
 
-  let token_response = oauth_client
-    .exchange_code(AuthorizationCode::new(auth_code))
-    .set_pkce_verifier(PkceCodeVerifier::new(server_pkce_code_verifier))
-    .request_async(&ReqwestClient(&http_client))
-    .await
-    .or_else(|err| match err {
-      oauth2::RequestTokenError::Parse(path, resp) => provider.parse_token_response(&path, &resp),
-      err => Err(AuthError::FailedDependency(err.into())),
-    })?;
+  let token_response = provider
+    .exchange_code(
+      &http_client,
+      oauth_client,
+      auth_code,
+      server_pkce_code_verifier,
+    )
+    .await?;
 
   // Call provider's USER_INFO endpoint with the tokens acquired above.
   let oauth_user = provider.get_user(&http_client, &token_response).await?;
