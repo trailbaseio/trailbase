@@ -1,3 +1,10 @@
+## v0.37.5
+
+- Fix re-sending of pending verification emails. Thanks @burggraf 🙏
+- Fix ERD graph persistance of node layout. Thanks @amirulabu 🙏
+- Consume PKCE code verifier on use. Thanks @burggraf 🙏
+- Update dependencies. Addresses security advisories.
+
 ## v0.37.4
 
 - Provide an option to invalidate user session on password change to satisfy OWASP 3.3.3 L2+. Suggested by Rathnadeepan 🙏.
