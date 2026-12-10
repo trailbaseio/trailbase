@@ -16,3 +16,8 @@ pub const DEFAULT_EMAIL_CHANGE_ADDRESS_BODY: &str =
 pub const DEFAULT_EMAIL_OTP_SUBJECT: &str =
   include_str!("../templates/default_email_otp_subject.txt");
 pub const DEFAULT_EMAIL_OTP_BODY: &str = include_str!("../templates/default_email_otp_body.html");
+
+pub const DEFAULT_OAUTH_UNLINK_SUBJECT: &str =
+  include_str!("../templates/default_email_oauth_unlink_subject.txt");
+pub const DEFAULT_OAUTH_UNLINK_BODY: &str =
+  include_str!("../templates/default_email_oauth_unlink_body.html");

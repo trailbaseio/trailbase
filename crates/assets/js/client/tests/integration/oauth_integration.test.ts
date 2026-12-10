@@ -76,6 +76,7 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
   expect(client.user()?.email).toBe(expectedEmail);
 
   const password = "secret!1!!";
+  const _ = password;
 
   try {
     // TODO WIP: We're turning unlinking into a two-step process via email token.
@@ -146,7 +147,7 @@ test.skipIf(serverPort() === 4000)("OIDC", async () => {
 });
 
 // NOTE: this doesn't complete linking, it merely kicks it off and a redirect to the OAuth provider is needed.
-async function startLinkingOAuth(
+async function _startLinkingOAuth(
   client: Client,
   req: LinkOAuthRequest,
 ): Promise<Response> {

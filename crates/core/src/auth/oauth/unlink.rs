@@ -60,8 +60,7 @@ pub async fn unlink_oauth_request_handler(
     .encode(&unlink_oauth_claims)
     .map_err(|err| AuthError::Internal(err.into()))?;
 
-  // FIXME: Send a specialized email (not password reset).
-  let email = Email::password_reset_email(&state, &email, &token)
+  let email = Email::oauth_unlink_email(&state, &email, &token)
     .map_err(|err| AuthError::Internal(err.into()))?;
   email
     .send()
@@ -104,7 +103,7 @@ pub struct UnlinkOAuthConfirmRequest {
 )]
 pub async fn unlink_oauth_confirm_handler(
   State(state): State<AppState>,
-  Path(email_verification_token): Path<String>,
+  Path(unlink_oauth_token): Path<String>,
   Query(query): Query<UnlinkOAuthParams>,
   // user: User,
   Extension(HasRoot(has_root)): Extension<HasRoot>,
@@ -126,9 +125,8 @@ pub async fn unlink_oauth_confirm_handler(
     query.err_redirect_uri.or(request.params.err_redirect_uri),
   )?;
 
-  let claims =
-    UnlinkOAuthTokenClaims::from_unlink_oauth_token(state.jwt(), &email_verification_token)
-      .map_err(|_err| AuthError::BadRequest("Invalid token"))?;
+  let claims = UnlinkOAuthTokenClaims::from_unlink_oauth_token(state.jwt(), &unlink_oauth_token)
+    .map_err(|_err| AuthError::BadRequest("Invalid token"))?;
 
   let user_id = b64_to_uuid(&claims.sub).map_err(|_err| AuthError::BadRequest("Invalid sub"))?;
 
