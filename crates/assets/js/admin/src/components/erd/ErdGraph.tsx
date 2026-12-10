@@ -71,7 +71,7 @@ function layoutErdNodes(nodes: NodeMetadata[], aspect: number): NodeMetadata[] {
 
   return nodes.map((node, index) => {
     const id = node.id;
-    const storedProps = id ? $layout.get().get(id) : undefined;
+    const storedProps = id ? $layout.get()[id] : undefined;
 
     return {
       ...node,
@@ -243,8 +243,9 @@ export function ErdGraph(props: {
     g.on("node:moved", ({ node }) => {
       const id = node.id;
       if (id) {
-        $layout.get().set(id, {
-          position: node.getPosition(),
+        $layout.set({
+          ...$layout.get(),
+          [id]: { position: node.getPosition() },
         });
       }
     });
@@ -283,7 +284,7 @@ export function ErdGraph(props: {
       zoomOut: () => g.zoomTo(g.zoom() / 2),
       fit: () => g.zoomToFit({ padding: 20 }),
       reset: () => {
-        $layout.set(new Map());
+        $layout.set({});
 
         layoutErdNodes(props.nodes, graphAspect(ref)).forEach((node, index) => {
           const position = node.position;
@@ -422,7 +423,7 @@ type StoredNodeMetadata = {
   };
 };
 
-const $layout = persistentJSON<Map<string, StoredNodeMetadata>>(
+const $layout = persistentJSON<Record<string, StoredNodeMetadata>>(
   "erd:layout",
-  new Map(),
+  {},
 );
