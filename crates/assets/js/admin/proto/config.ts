@@ -606,6 +606,7 @@ export interface EmailConfig {
   passwordResetTemplate?: EmailTemplate | undefined;
   changeEmailTemplate?: EmailTemplate | undefined;
   otpTemplate?: EmailTemplate | undefined;
+  oauthUnlinkTemplate?: EmailTemplate | undefined;
 }
 
 export interface OAuthProviderConfig {
@@ -1111,6 +1112,9 @@ export const EmailConfig: MessageFns<EmailConfig> = {
     if (message.otpTemplate !== undefined) {
       EmailTemplate.encode(message.otpTemplate, writer.uint32(194).fork()).join();
     }
+    if (message.oauthUnlinkTemplate !== undefined) {
+      EmailTemplate.encode(message.oauthUnlinkTemplate, writer.uint32(202).fork()).join();
+    }
     return writer;
   },
 
@@ -1215,6 +1219,14 @@ export const EmailConfig: MessageFns<EmailConfig> = {
             message.otpTemplate = EmailTemplate.decode(reader, reader.uint32());
             continue;
           }
+          case 25: {
+            if (tag !== 202) {
+              break;
+            }
+
+            message.oauthUnlinkTemplate = EmailTemplate.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1284,6 +1296,11 @@ export const EmailConfig: MessageFns<EmailConfig> = {
         : isSet(object.otp_template)
         ? EmailTemplate.fromJSON(object.otp_template)
         : undefined,
+      oauthUnlinkTemplate: isSet(object.oauthUnlinkTemplate)
+        ? EmailTemplate.fromJSON(object.oauthUnlinkTemplate)
+        : isSet(object.oauth_unlink_template)
+        ? EmailTemplate.fromJSON(object.oauth_unlink_template)
+        : undefined,
     };
   },
 
@@ -1322,6 +1339,9 @@ export const EmailConfig: MessageFns<EmailConfig> = {
     if (message.otpTemplate !== undefined) {
       obj.otpTemplate = EmailTemplate.toJSON(message.otpTemplate);
     }
+    if (message.oauthUnlinkTemplate !== undefined) {
+      obj.oauthUnlinkTemplate = EmailTemplate.toJSON(message.oauthUnlinkTemplate);
+    }
     return obj;
   },
 
@@ -1350,6 +1370,9 @@ export const EmailConfig: MessageFns<EmailConfig> = {
       : undefined;
     message.otpTemplate = (object.otpTemplate !== undefined && object.otpTemplate !== null)
       ? EmailTemplate.fromPartial(object.otpTemplate)
+      : undefined;
+    message.oauthUnlinkTemplate = (object.oauthUnlinkTemplate !== undefined && object.oauthUnlinkTemplate !== null)
+      ? EmailTemplate.fromPartial(object.oauthUnlinkTemplate)
       : undefined;
     return message;
   },

@@ -66,6 +66,9 @@ import DEFAULT_EMAIL_RESET_PASSWORD_BODY from "@templates/default_email_reset_pa
 import DEFAULT_EMAIL_OTP_SUBJECT from "@templates/default_email_otp_subject.txt?raw";
 import DEFAULT_EMAIL_OTP_BODY from "@templates/default_email_otp_body.html?raw";
 
+import DEFAULT_EMAIL_OAUTH_UNLINK_SUBJECT from "@templates/default_email_oauth_unlink_subject.txt?raw";
+import DEFAULT_EMAIL_OAUTH_UNLINK_BODY from "@templates/default_email_oauth_unlink_body.html?raw";
+
 function EmailTemplate(props: {
   form: FormApiT<EmailConfig>;
   fieldName: string;
@@ -367,6 +370,24 @@ export function EmailSettings(props: CommonProps) {
                         "CODE",
                         "EMAIL",
                         "REDIRECT_URI",
+                        "SITE_URL",
+                      ]}
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+
+                <AccordionItem value="item-oauth">
+                  <AccordionTrigger>OAuth Unlinking</AccordionTrigger>
+
+                  <AccordionContent>
+                    <EmailTemplate
+                      form={form}
+                      fieldName="oauthUnlinkTemplate"
+                      subjectPlaceholder={DEFAULT_EMAIL_OAUTH_UNLINK_SUBJECT}
+                      bodyPlaceholder={DEFAULT_EMAIL_OAUTH_UNLINK_BODY}
+                      availableTemplateParams={[
+                        "APP_NAME",
+                        "EMAIL",
                         "SITE_URL",
                       ]}
                     />

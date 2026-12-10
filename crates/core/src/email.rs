@@ -6,6 +6,7 @@ use log::*;
 use minijinja::{Environment, context};
 use std::sync::Arc;
 use thiserror::Error;
+use trailbase_assets::email::*;
 
 use crate::AppState;
 use crate::config::proto;
@@ -119,16 +120,12 @@ impl Email {
     let to: Mailbox = email_address.parse()?;
 
     let config = state.get_config();
-    let template = &config.email.user_verification_template;
 
-    let subject_template = template
-      .as_ref()
-      .and_then(|t| t.subject.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_VERIFICATION_SUBJECT);
-    let body_template = template
-      .as_ref()
-      .and_then(|t| t.body.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_VERIFICATION_BODY);
+    let (subject_template, body_template) = unpack_email_or(
+      &config.email.user_verification_template,
+      DEFAULT_EMAIL_VERIFICATION_SUBJECT,
+      DEFAULT_EMAIL_VERIFICATION_BODY,
+    );
 
     let site_url = get_site_url(state);
     let verification_url = site_url
@@ -169,16 +166,12 @@ impl Email {
   ) -> Result<Self, EmailError> {
     let to: Mailbox = email_address.parse()?;
     let config = state.get_config();
-    let template = &config.email.change_email_template;
 
-    let subject_template = template
-      .as_ref()
-      .and_then(|t| t.subject.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_CHANGE_ADDRESS_SUBJECT);
-    let body_template = template
-      .as_ref()
-      .and_then(|t| t.body.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_CHANGE_ADDRESS_BODY);
+    let (subject_template, body_template) = unpack_email_or(
+      &config.email.change_email_template,
+      DEFAULT_EMAIL_CHANGE_ADDRESS_SUBJECT,
+      DEFAULT_EMAIL_CHANGE_ADDRESS_BODY,
+    );
 
     let site_url = get_site_url(state);
     let verification_url = site_url
@@ -218,16 +211,12 @@ impl Email {
   ) -> Result<Self, EmailError> {
     let to: Mailbox = email_address.parse()?;
     let config = state.get_config();
-    let template = &config.email.password_reset_template;
 
-    let subject_template = template
-      .as_ref()
-      .and_then(|t| t.subject.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_PASSWORD_RESET_SUBJECT);
-    let body_template = template
-      .as_ref()
-      .and_then(|t| t.body.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_PASSWORD_RESET_BODY);
+    let (subject_template, body_template) = unpack_email_or(
+      &config.email.password_reset_template,
+      DEFAULT_EMAIL_PASSWORD_RESET_SUBJECT,
+      DEFAULT_EMAIL_PASSWORD_RESET_BODY,
+    );
 
     // NOTE: Unlike verify_email and change_email, we're linking to page for users to input their
     // new password.
@@ -261,18 +250,14 @@ impl Email {
   ) -> Result<Self, EmailError> {
     let to: Mailbox = email_address.parse()?;
     let config = state.get_config();
-    let template = &config.email.otp_template;
 
-    let subject_template = template
-      .as_ref()
-      .and_then(|t| t.subject.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_OTP_SUBJECT);
-    let body_template = template
-      .as_ref()
-      .and_then(|t| t.body.as_deref())
-      .unwrap_or(trailbase_assets::email::DEFAULT_EMAIL_OTP_BODY);
+    let (subject_template, body_template) = unpack_email_or(
+      &config.email.otp_template,
+      DEFAULT_EMAIL_OTP_SUBJECT,
+      DEFAULT_EMAIL_OTP_BODY,
+    );
+
     let site_url = get_site_url(state);
-
     let env = Environment::empty();
     let subject = env
       .template_from_named_str("subject", subject_template)?
@@ -289,6 +274,43 @@ impl Email {
         REDIRECT_URI => redirect_uri,
         SITE_URL => site_url.origin().ascii_serialization(),
       })?;
+    return Email::new_internal(state, to, subject, body);
+  }
+
+  pub(crate) fn oauth_unlink_email(
+    state: &AppState,
+    email_address: &str,
+    oauth_link_token: &str,
+  ) -> Result<Self, EmailError> {
+    let to: Mailbox = email_address.parse()?;
+    let config = state.get_config();
+
+    let (subject_template, body_template) = unpack_email_or(
+      &config.email.oauth_unlink_template,
+      DEFAULT_OAUTH_UNLINK_SUBJECT,
+      DEFAULT_OAUTH_UNLINK_BODY,
+    );
+
+    // NOTE: Unlike verify_email and change_email, we're linking to page for users to input their
+    // new password.
+    let site_url = get_site_url(state);
+
+    let env = Environment::empty();
+    let subject = env
+      .template_from_named_str("subject", subject_template)?
+      .render(context! {
+        APP_NAME => &config.server.application_name,
+        EMAIL => email_address,
+      })?;
+    let body = env
+      .template_from_named_str("body", body_template)?
+      .render(context! {
+        APP_NAME => &config.server.application_name,
+        EMAIL => email_address,
+        SITE_URL => site_url.origin().ascii_serialization(),
+        TOKEN => oauth_link_token,
+      })?;
+
     return Email::new_internal(state, to, subject, body);
   }
 }
@@ -413,6 +435,24 @@ fn get_site_url(state: &AppState) -> url::Url {
   };
 }
 
+#[inline]
+fn unpack_email_or<'a>(
+  template: &'a Option<proto::EmailTemplate>,
+  default_subject: &'a str,
+  default_body: &'a str,
+) -> (&'a str, &'a str) {
+  return (
+    template
+      .as_ref()
+      .and_then(|t| t.subject.as_deref())
+      .unwrap_or(default_subject),
+    template
+      .as_ref()
+      .and_then(|t| t.body.as_deref())
+      .unwrap_or(default_body),
+  );
+}
+
 #[cfg(test)]
 pub mod testing {
   use lettre::AsyncTransport;
@@ -517,6 +557,16 @@ pub mod testing {
       assert!(email.body.contains(&format!("&code=12345678")));
       assert!(email.body.contains(&format!("&redirect_uri=/go/to")));
       assert!(email.body.contains("https://test.org/_/auth/otp/login"));
+    }
+
+    {
+      let email = Email::oauth_unlink_email(&state, "foo@bar.org", "token").unwrap();
+      assert_eq!(email.subject, "Unlink your Account for TrailBase");
+      assert!(
+        email
+          .body
+          .contains("https://test.org/_/auth/oauth/unlink/confirm")
+      );
     }
   }
 
