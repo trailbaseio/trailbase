@@ -15,8 +15,8 @@ bundle = ["dep:trailbase-build"]
 [dependencies]
 regex = { workspace = true }
 rquickjs = { version = "0.15.0", features = ["rust-alloc", "loader", "futures"] }
-serde = { version = "^1.0.229", features = ["derive"] }
-serde_json = "^1.0.154"
+serde = { version = "^1.0.230", features = ["derive"] }
+serde_json = "^1.0.157"
 trailbase-wasm = { workspace = true }
 
 [build-dependencies]

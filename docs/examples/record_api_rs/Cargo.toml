@@ -7,6 +7,6 @@ publish = false
 [dependencies]
 anyhow = "1.0.105"
 futures = "0.3.34"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 tokio = { workspace = true }
 trailbase-client = { workspace = true }
