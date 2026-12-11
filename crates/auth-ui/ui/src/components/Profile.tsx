@@ -1,19 +1,21 @@
-import { createSignal, Switch, Show, Match } from "solid-js";
+import { createResource, createSignal, Switch, Show, Match } from "solid-js";
 import type { Signal } from "solid-js";
 import {
   TbFillUser,
-  TbOutlineUser,
-  TbOutlineMenu2,
-  TbOutlineLogout,
-  TbOutlineTrash,
   TbOutlineEdit,
-  TbOutlinePassword,
+  TbOutlineLink,
+  TbOutlineLinkOff,
+  TbOutlineLogout,
   TbOutlineMailShare,
+  TbOutlineMenu2,
+  TbOutlinePassword,
+  TbOutlineTrash,
+  TbOutlineUser,
 } from "solid-icons/tb";
 import { useStore } from "@nanostores/solid";
 import type { Client, User } from "trailbase";
 
-import { HOST, AVATAR_API } from "@/lib/constants";
+import { HOST, AVATAR_API, AUTH_API } from "@/lib/constants";
 import { $client } from "@/lib/client";
 import { cn } from "@/lib/utils";
 import { levelToStyle, type Level } from "@/lib/alert";
@@ -23,6 +25,7 @@ import { Card } from "@/components/ui/card";
 import { showToast } from "@/components/ui/toast";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TotpToggleButton } from "@/components/Totp";
+import { LinkOAuthDialog } from "@/components/LinkOAuth";
 import { SwitchThemeButton } from "@/components/ThemeSwitcher";
 import {
   Dialog,
@@ -38,6 +41,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+import type { ConfiguredOAuthProvidersResponse } from "../../../../assets/js/bindings/dist";
 
 function avatarUrl(user: User): string {
   return `${AVATAR_API}/${user.id}`;
@@ -178,7 +183,17 @@ function Avatar(props: { client: Client; user: User }) {
 function ProfileTable(props: { client: Client; user: User }) {
   const alert = () => new URL(location.href).searchParams.get("alert");
   const [deleteAccountOpen, setDeleteAccountOpen] = createSignal(false);
+  const [linkOauthOpen, setLinkOAuthOpen] = createSignal(false);
   const isOAuth = () => (props.user.provider ?? 0) > 0;
+  const [oauthProviders] = createResource(async () => {
+    const resp = await fetch(`${AUTH_API}/oauth/providers`);
+    return (await resp.json()) as ConfiguredOAuthProvidersResponse;
+  });
+
+  const hasOAuthProviders = () => {
+    const providers = oauthProviders();
+    return providers !== undefined ? providers.providers.length > 0 : false;
+  };
 
   return (
     <>
@@ -224,6 +239,47 @@ function ProfileTable(props: { client: Client; user: User }) {
                   </a>
                 </Show>
 
+                <Show when={!isOAuth() && hasOAuthProviders()}>
+                  <DropdownMenuItem onClick={() => setLinkOAuthOpen(true)}>
+                    <TbOutlineLink />
+                    Link OAuth
+                  </DropdownMenuItem>
+                </Show>
+
+                <Show when={isOAuth() && props.user.email !== ""}>
+                  <a
+                    onClick={() => {
+                      (async () => {
+                        const resp = await fetch(
+                          `${AUTH_API}/oauth/unlink/request`,
+                          {
+                            method: "POST",
+                          },
+                        );
+
+                        if (resp.status < 400) {
+                          showToast({
+                            title: "Unlink Email sent",
+                            variant: "success",
+                          });
+                        }
+
+                        const err = await resp.text();
+                        showToast({
+                          title: "Failed to unlink",
+                          description: `${err}`,
+                          variant: "error",
+                        });
+                      })();
+                    }}
+                  >
+                    <DropdownMenuItem>
+                      <TbOutlineLinkOff />
+                      Unlink OAuth
+                    </DropdownMenuItem>
+                  </a>
+                </Show>
+
                 <DropdownMenuSeparator />
 
                 <DropdownMenuItem
@@ -257,6 +313,12 @@ function ProfileTable(props: { client: Client; user: User }) {
             <DeleteAccountDialog
               client={props.client}
               open={[deleteAccountOpen, setDeleteAccountOpen]}
+            />
+
+            <LinkOAuthDialog
+              client={props.client}
+              open={[linkOauthOpen, setLinkOAuthOpen]}
+              providers={oauthProviders()?.providers ?? []}
             />
           </div>
         </div>

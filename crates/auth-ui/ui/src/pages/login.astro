@@ -35,7 +35,7 @@ const formBaseAction = `${AUTH_API}/login`;
         {"{% when LoginIdentifier::OnlyEmail -%}"}
         <TextFieldLabel>Email:</TextFieldLabel>
         <TextFieldInput
-          required
+          required={!import.meta.env.DEV}
           tabindex="1"
           type="email"
           name="email"
@@ -45,7 +45,7 @@ const formBaseAction = `${AUTH_API}/login`;
         {"{% when LoginIdentifier::OnlyUsername -%}"}
         <TextFieldLabel>Username:</TextFieldLabel>
         <TextFieldInput
-          required
+          required={!import.meta.env.DEV}
           tabindex="1"
           type="text"
           name="username"
@@ -54,7 +54,7 @@ const formBaseAction = `${AUTH_API}/login`;
         {"{% else %}"}
         <TextFieldLabel>Email or User:</TextFieldLabel>
         <TextFieldInput
-          required
+          required={!import.meta.env.DEV}
           tabindex="1"
           type="text"
           name="email_or_username"
@@ -65,7 +65,7 @@ const formBaseAction = `${AUTH_API}/login`;
 
         <TextFieldLabel>Password:</TextFieldLabel>
         <TextFieldInput
-          required
+          required={!import.meta.env.DEV}
           tabindex="3"
           type="password"
           name="password"
