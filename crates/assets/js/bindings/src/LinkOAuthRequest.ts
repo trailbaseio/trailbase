@@ -8,7 +8,7 @@ provider: string,
 /**
  * We require the old-password.
  */
-old_password: string | null, 
+old_password: string, 
 /**
  * Success (and error if err_redirect_uri not present) redirect target for non-JSON requests.
  */

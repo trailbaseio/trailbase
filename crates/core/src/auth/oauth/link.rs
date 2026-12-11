@@ -33,7 +33,7 @@ pub struct LinkOAuthRequest {
   pub provider: String,
 
   /// We require the old-password.
-  pub old_password: Option<String>,
+  pub old_password: String,
 
   #[serde(flatten)]
   pub params: LinkOAuthParams,
@@ -95,23 +95,28 @@ pub async fn link_oauth_handler(
     ));
   }
 
-  // Validate old password (unless the user is an OAuth user already and wants to relink).
-  if db_user.password_hash.is_some() {
-    let Some(old_password) = request.old_password else {
-      return Err(AuthError::BadRequest("missing `old_password`"));
-    };
+  if db_user.password_hash.is_none() || db_user.provider_id > 0 {
+    // NOTE: We cannot easily support direct re-linking of an OAuth account with anohter OAuth
+    // account. Otherwise, stolen tokens could lead to an account take-over locking out the
+    // actual owner. We rely on old-password as a "second factor".
+    return Err(AuthError::Precondition(
+      "OAuth accounts cannot be linked with another OAuth provider. Unlink first.",
+    ));
+  }
 
-    // TODO: It would probably be good practice to check TOTP as well for users of multi-factor
-    // auth.
-    if let Err(_err) = check_user_password(&db_user, old_password).await {
-      const MSG: &str = "invalid `old_password`";
-      if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
-        return Ok(Redirect::to(&format!(
-          "{redirect_uri}?alert={msg}",
-          msg = urlencode(MSG)
-        )));
-      }
-      return Err(AuthError::BadRequest(MSG));
+  // Validate old password.
+  //
+  // TODO: It would probably be good practice to check TOTP as well for users of multi-factor
+  // auth.
+  if let Err(_err) = check_user_password(&db_user, request.old_password).await {
+    const MSG: &str = "invalid `old_password`";
+    return if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
+      Ok(Redirect::to(&format!(
+        "{redirect_uri}?alert={msg}",
+        msg = urlencode(MSG)
+      )))
+    } else {
+      Err(AuthError::BadRequest(MSG))
     };
   }
 
