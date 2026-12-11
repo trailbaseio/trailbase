@@ -71,12 +71,12 @@ pub async fn unlink_oauth_request_handler(
     Ok(
       Redirect::to(&format!(
         "{redirect}?alert={msg}",
-        msg = urlencode("account unlinked")
+        msg = urlencode("Email verification sent")
       ))
       .into_response(),
     )
   } else {
-    Ok((StatusCode::OK, "account unlinked").into_response())
+    Ok((StatusCode::OK, "Email verification sent").into_response())
   }
 }
 
