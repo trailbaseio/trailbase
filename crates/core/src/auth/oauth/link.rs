@@ -75,6 +75,7 @@ pub async fn link_oauth_handler(
     ..
   }) = auth_options.lookup_oauth_provider(&request.provider)
   else {
+    log::debug!("Oauth provider '{}' not found", request.provider);
     return Err(AuthError::OAuthProviderNotFound);
   };
 
