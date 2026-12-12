@@ -1,4 +1,5 @@
-import { type Signal } from "solid-js";
+import { createSignal, createEffect, on } from "solid-js";
+import type { Signal } from "solid-js";
 import type { Client } from "trailbase";
 
 import { Button } from "@/components/ui/button";
@@ -11,11 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { showToast } from "@/components/ui/toast";
-import {
-  TextField,
-  TextFieldInput,
-  TextFieldLabel,
-} from "@/components/ui/text-field";
+import { TextField, TextFieldInput } from "@/components/ui/text-field";
 import {
   Select,
   SelectContent,
@@ -34,16 +31,35 @@ export function LinkOAuthDialog(props: {
 }) {
   // eslint-disable-next-line
   const [open, setOpen] = props.open;
+  const [provider, setProvider] = createSignal<[string, string] | null>(
+    props.providers[0],
+  );
+
+  // explicitly track.
+  createEffect(
+    on(
+      () => props.providers,
+      (next) => {
+        setProvider(next[0]);
+      },
+    ),
+  );
+
   let oldPassword: HTMLInputElement | undefined;
 
   async function onSubmit(_ev: SubmitEvent) {
     try {
+      const p = provider();
+      if (!p) {
+        throw Error(`no provider selected`);
+      }
+
       // This will trigger a redirect.
-      props.client.fetch(`${AUTH_API}/oauth/link`, {
+      await props.client.fetch(`${AUTH_API}/oauth/link`, {
         method: "POST",
         throwOnError: true,
         body: JSON.stringify({
-          provider: "test",
+          provider: p[0],
           old_password: oldPassword?.value ?? "",
           redirect_uri: null,
           err_redirect_uri: null,
@@ -51,7 +67,7 @@ export function LinkOAuthDialog(props: {
       });
     } catch (err) {
       showToast({
-        title: "Error confirming TOTP",
+        title: "Error linking OAuth",
         description: `${err}`,
         variant: "error",
       });
@@ -78,6 +94,7 @@ export function LinkOAuthDialog(props: {
             <TextField>
               <TextFieldInput
                 required={true}
+                name="old_password"
                 type="text"
                 autocomplete="off"
                 ref={oldPassword}
@@ -90,9 +107,9 @@ export function LinkOAuthDialog(props: {
               multiple={false}
               name="provider"
               options={props.providers}
-              defaultValue={props.providers[0]}
-              optionValue={(props) => props[0]}
-              optionTextValue={(props) => props[1]}
+              value={provider()}
+              optionValue={(e) => e[0]}
+              onChange={setProvider}
               itemComponent={(props) => {
                 const [_id, displayName] = props.item.rawValue;
                 return <SelectItem item={props.item}>{displayName}</SelectItem>;
