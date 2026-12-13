@@ -58,7 +58,7 @@ axum = { version = "^0.8.9", default-features = false, features = ["multipart", 
 axum-extra = { version = "^0.12.6", default-features = false, features = ["typed-header"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc", "std"] }
 bytes = { version = "1.12.2", features = ["serde"] }
-chrono = { version = "0.4.45", default-features = false }
+chrono = { version = "0.4.46", default-features = false }
 compact_str = { version = "0.10.0", default-features = false, features = ["serde"] }
 clap = { version = "^4.6.10", features=["derive", "env"] }
 cron = "0.17.0"
@@ -72,7 +72,7 @@ http-body-util = { version = "0.1.5", default-features = false }
 hyper = { version = "1.13.1", default-features = false }
 itertools = { version = "0.15.0", default-features = false, features = ["use_std"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "rust_crypto"] }
-litegis = { version = "0.0.9", default-features = false }
+litegis = { version = "0.0.10", default-features = false }
 log = { version = "0.4.35", default-features = false }
 mimalloc = { version = "^0.1.52", default-features = false }
 minijinja = { version = "3.1.0", default-features = false }
@@ -81,7 +81,7 @@ rand = { version = "^0.10.5" }
 regex = { version = "1.13.2" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
 rmcp-openapi = { git = "https://github.com/ignatz/rmcp-openapi-minimal.git", branch = "main" }
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache", "column_decltype", "functions", "backup", "preupdate_hook", "wal"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "column_decltype", "functions", "backup", "preupdate_hook", "wal"] }
 rust-embed = { version = "^8.14.0", default-features = false, features = ["mime-guess"] }
 schemars = { version = "1.2.3", default-features = false, features = ["derive", "uuid1"] }
 serde = { version = "^1.0.230", default-features = false, features = ["derive", "rc", "std"] }
@@ -89,9 +89,9 @@ serde_json = { version = "^1.0.157", default-features = false, features = ["raw_
 serde_qs = { version = "1.1.3", default-features = false, features = [] }
 sqlite-vec = { git = "https://github.com/ignatz/sqlite-vec", branch = "v0.1.10-alpha.4-fork", default-features = false }
 sqlite3-parser = "0.17.0"
-tokio = { version = "^1.54.1", default-features = false, features = ["fs", "io-std", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "^1.54.2", default-features = false, features = ["fs", "io-std", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
-testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
+testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
 tracing = { version = "0.1.44", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["smallvec", "std", "fmt", "json"] }
 trailbase = { path = "crates/core", version = "0.2.0", default-features = false }

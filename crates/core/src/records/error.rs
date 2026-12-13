@@ -36,7 +36,7 @@ impl From<trailbase_sqlite::Error> for RecordError {
         }
 
         rusqlite::Error::SqliteFailure(err, _msg) => {
-          match err.extended_code {
+          match err.extended_code.get() {
             // List of error codes: https://www.sqlite.org/rescode.html
             1 => {
               // This generic error is returned, e.g. when a CHECK constraint like `is_json` is

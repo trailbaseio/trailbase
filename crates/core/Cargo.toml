@@ -66,10 +66,10 @@ hex = "0.4.3"
 http-body-util = { workspace = true }
 hyper = { workspace = true }
 hyper-util = "0.1.22"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 init-tracing-opentelemetry = { version = "0.44.0", features = ["tracing_subscriber_ext", "metrics"], optional = true }
 itertools = { workspace = true }
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.0", default-features = false }
 jsonwebtoken = { workspace = true }
 lazy_static = "1.5.1"
 lettre = { version = "^0.11.26", default-features = false, features = ["tokio1-rustls-tls", "sendmail-transport", "smtp-transport", "builder"] }
@@ -133,7 +133,7 @@ utoipa = { workspace = true }
 utoipa-axum = { workspace = true }
 uuid = { workspace = true }
 validator = { version = "0.21.0", default-features = false }
-walkdir = "3.1.0"
+walkdir = "3.1.1"
 
 [build-dependencies]
 trailbase-build = { workspace = true }

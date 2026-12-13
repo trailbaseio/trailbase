@@ -84,10 +84,10 @@ impl<'a> TryFrom<ToSqlProxy<'a>> for Value {
 // Impl for rusqlite.
 impl<'a> rusqlite::ToSql for ToSqlProxy<'a> {
   #[inline]
-  fn to_sql(&self) -> Result<rusqlite::types::ToSqlOutput<'_>, rusqlite::Error> {
-    Ok(match *self {
-      ToSqlProxy::Borrowed(v) => rusqlite::types::ToSqlOutput::Borrowed(v.into()),
-      ToSqlProxy::Owned(ref v) => rusqlite::types::ToSqlOutput::Borrowed(v.into()),
-    })
+  fn to_sql(&self, a: rusqlite::types::Assign) -> Result<(), rusqlite::Error> {
+    return match *self {
+      ToSqlProxy::Borrowed(v) => v.to_sql(a),
+      ToSqlProxy::Owned(ref v) => v.to_sql(a),
+    };
   }
 }

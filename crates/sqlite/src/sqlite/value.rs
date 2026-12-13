@@ -60,10 +60,8 @@ impl rusqlite::types::FromSql for Value {
 }
 
 impl rusqlite::types::ToSql for Value {
-  fn to_sql(&self) -> Result<rusqlite::types::ToSqlOutput<'_>, rusqlite::Error> {
-    return Ok(rusqlite::types::ToSqlOutput::Borrowed(
-      rusqlite::types::ValueRef::from(self),
-    ));
+  fn to_sql(&self, a: rusqlite::types::Assign) -> Result<(), rusqlite::Error> {
+    return rusqlite::types::ValueRef::from(self).to_sql(a);
   }
 }
 
@@ -96,9 +94,7 @@ impl<'a> From<rusqlite::types::ValueRef<'a>> for ValueRef<'a> {
 }
 
 impl<'a> rusqlite::types::ToSql for ValueRef<'a> {
-  fn to_sql(&self) -> Result<rusqlite::types::ToSqlOutput<'_>, rusqlite::Error> {
-    return Ok(rusqlite::types::ToSqlOutput::Borrowed(
-      rusqlite::types::ValueRef::from(*self),
-    ));
+  fn to_sql(&self, a: rusqlite::types::Assign) -> Result<(), rusqlite::Error> {
+    return rusqlite::types::ValueRef::from(*self).to_sql(a);
   }
 }

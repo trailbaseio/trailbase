@@ -37,7 +37,7 @@ impl From<trailbase_sqlite::Error> for AuthError {
       trailbase_sqlite::Error::Rusqlite(err) => match err {
         rusqlite::Error::QueryReturnedNoRows => Self::NotFound,
         rusqlite::Error::SqliteFailure(err, _msg) => {
-          match err.extended_code {
+          match err.extended_code.get() {
             // List of error codes: https://www.sqlite.org/rescode.html
             275 => Self::BadRequest("sqlite constraint: check"),
             531 => Self::BadRequest("sqlite constraint: commit hook"),
@@ -144,7 +144,7 @@ mod tests {
 
     match sqlite_err {
       trailbase_sqlite::Error::Rusqlite(rusqlite::Error::SqliteFailure(err, _)) => {
-        assert_eq!(err.extended_code, 1555);
+        assert_eq!(1555, err.extended_code.get());
       }
       _ => panic!("{sqlite_err}"),
     };
