@@ -142,6 +142,24 @@ pub async fn list_records_handler(
       return RecordError::BadRequest("Invalid query");
     })?;
 
+  if let Some(ref order) = order {
+    for (col, _) in &order.columns {
+      if col.starts_with('_') {
+        return Err(RecordError::BadRequest("Invalid order column"));
+      }
+
+      // Make sure column exists and is not excluded.
+      let Some(meta) = api.column_metadata_by_name(col) else {
+        return Err(RecordError::BadRequest("Invalid order column"));
+      };
+
+      // Should we allow ordering by JSON?
+      if meta.json.is_some() {
+        return Err(RecordError::BadRequest("Invalid order column"));
+      }
+    }
+  }
+
   // Where clause contains column filters and cursor depending on what's present. This will drop any
   // filters for columns unknown, thus preventing any SQL template injection.
   let WhereClause {
