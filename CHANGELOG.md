@@ -1,3 +1,8 @@
+## v0.37.6
+
+- Check `order` columns in record listings. Thanks Fangyi Cai 🙏
+- Update Rust and JS dependencies. Update SQLite to v3.55.
+
 ## v0.37.5
 
 - Fix re-sending of pending verification emails. Thanks @burggraf 🙏
