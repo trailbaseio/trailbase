@@ -127,6 +127,15 @@ Depending on your and your team's requirements, you can consider deploying a
 containerized TrailBase to integrate into your existing container
 orchestration, e.g. control plane, monitoring, backups, ... .
 
+For a container deployment, keep `traildepot` on a persistent volume and reuse
+that volume when replacing the container. The depot contains the database,
+migrations, configuration and secrets. Include the depot in your backup plan
+and keep the locations TrailBase writes to writable.
+
+The [TrailBase example on Weeny Cloud](https://weeny.cloud/recipes/trailbase)
+shows a single-VM evaluation with private HTTPS. It opens the admin UI,
+creates a test record and reads it through a Record API.
+
 ## Introspection
 
 TrailBase's current introspection can be considered fairly "minimalistic". Logs
