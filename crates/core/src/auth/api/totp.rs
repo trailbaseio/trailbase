@@ -116,16 +116,28 @@ pub async fn register_totp_confirm_handler(
     return Err(AuthError::BadRequest("invalid TOTP code"));
   }
 
-  const UPDATE_QUERY: &str =
-    formatcp!(r#"UPDATE "{USER_TABLE}" SET totp_secret = $1 WHERE id = $2"#);
+  // IMPORTANT: W/o explicitly checking against a pre-existing totp secrect we require it to be
+  // null. Otherwise, stolen tokens would be enough to lock out the actual account owner by
+  // overriding the TOTP secret.
+  const UPDATE_QUERY: &str = formatcp!(
+    r#"UPDATE "{USER_TABLE}" SET totp_secret = $1 WHERE id = $2 AND totp_secret IS NULL"#
+  );
 
-  state
+  let affected_rows = state
     .user_conn()
     .execute(
       UPDATE_QUERY,
       params!(totp.secret().to_base32(), user.id.into_bytes()),
     )
     .await?;
+
+  if affected_rows == 0 {
+    return Err(AuthError::Precondition(
+      "TOTP already registered or user not found",
+    ));
+  }
+
+  debug_assert_eq!(1, affected_rows);
 
   return Ok((StatusCode::OK, "TOTP enabled").into_response());
 }
@@ -181,14 +193,11 @@ pub async fn unregister_totp_handler(
   }
 
   const UPDATE_QUERY: &str =
-    formatcp!(r#"UPDATE "{USER_TABLE}" SET totp_secret = $1 WHERE id = $2"#);
+    formatcp!(r#"UPDATE "{USER_TABLE}" SET totp_secret = NULL WHERE id = $1"#);
 
   state
     .user_conn()
-    .execute(
-      UPDATE_QUERY,
-      params!(Option::<String>::None, user.id.into_bytes()),
-    )
+    .execute(UPDATE_QUERY, params!(user.id.into_bytes()))
     .await?;
 
   return Ok((StatusCode::OK, "TOTP disabled").into_response());
