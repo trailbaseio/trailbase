@@ -191,7 +191,7 @@ pub async fn request_otp_handler(
   let otp_code = random_numeric_and_uppercase(OTP_CODE_LENGTH);
   const UPDATE_OTP_QUERY: &str = formatcp!(
     "\
-      INSERT OR REPLACE INTO '{OTP_CODE_TABLE}' (user, tenant, email, otp_code, expires) \
+      INSERT OR REPLACE INTO \"{OTP_CODE_TABLE}\" (user, tenant, email, otp_code, expires) \
       VALUES ($1, $2, $3, $4, $5) \
     "
   );
@@ -292,11 +292,12 @@ pub async fn login_otp_handler(
 
       const LOOKUP_OTP_QUERY: &str = formatcp!(
         "\
-          SELECT user, tenant FROM '{OTP_CODE_TABLE}' \
+          DELETE FROM \"{OTP_CODE_TABLE}\" \
           WHERE  \
             email = $1 AND \
             otp_code = $2 AND \
             UNIXEPOCH() < expires \
+          RETURNING user, tenant \
         "
       );
 
@@ -327,11 +328,12 @@ pub async fn login_otp_handler(
 
       const LOOKUP_OTP_QUERY: &str = formatcp!(
         "\
-          SELECT user, tenant FROM '{OTP_CODE_TABLE}' \
+          DELETE FROM \"{OTP_CODE_TABLE}\" \
           WHERE  \
             user = $1 AND \
             otp_code = $2 AND \
             UNIXEPOCH() < expires \
+          RETURNING user, tenant \
         "
       );
 
