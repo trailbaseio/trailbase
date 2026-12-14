@@ -51,7 +51,15 @@ pub async fn unlink_oauth_request_handler(
   let Some(email) = db_user.email else {
     // Otherwise, stolen tokens would be enough to make an account inaccessible to the legitimate
     // user. We at least need verification via email.
-    return Err(AuthError::Precondition("Unlinking requires email"));
+    const MSG: &str = "Unlinking requires email";
+
+    return if let Some(ref redirect_uri) = err_redirect_uri.or(redirect_uri) {
+      return Ok(
+        Redirect::to(&format!("{redirect_uri}?alert={msg}", msg = urlencode(MSG))).into_response(),
+      );
+    } else {
+      Err(AuthError::Precondition("Unlinking requires email"))
+    };
   };
 
   let unlink_oauth_claims = UnlinkOAuthTokenClaims::new(&user.id, TOKEN_TTL);
@@ -185,7 +193,15 @@ pub async fn unlink_oauth_confirm_handler(
   return match rows_affected {
     0 => {
       // Stale tokens for deleted user?
-      Err(AuthError::NotFound)
+      const MSG: &str = "user not found";
+      if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
+        Ok(
+          Redirect::to(&format!("{redirect_uri}?alert={msg}", msg = urlencode(MSG)))
+            .into_response(),
+        )
+      } else {
+        Err(AuthError::NotFound)
+      }
     }
     1 => {
       if let Some(ref redirect) = redirect_uri {
@@ -196,6 +212,8 @@ pub async fn unlink_oauth_confirm_handler(
           ))
           .into_response(),
         )
+      } else if has_root {
+        Ok(Redirect::to("/").into_response())
       } else {
         Ok((StatusCode::OK, "account unlinked").into_response())
       }

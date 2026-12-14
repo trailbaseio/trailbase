@@ -168,7 +168,7 @@ pub async fn link_oauth_handler(
     SameSite::None,
   ));
 
-  Ok(Redirect::to(authorize_url.as_str()))
+  return Ok(Redirect::to(authorize_url.as_str()));
 }
 
 const STATE_TTL: Duration = Duration::minutes(5);
