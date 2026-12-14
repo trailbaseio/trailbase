@@ -18,7 +18,7 @@ use crate::email::Email;
 use crate::extract::Either;
 use crate::util::{b64_to_uuid, urlencode};
 
-type UnlinkOAuthParams = super::link::LinkOAuthParams;
+pub type UnlinkOAuthParams = super::link::LinkOAuthParams;
 
 /// Request to unlink an OAuth account and turn it into a password-based account.
 ///
