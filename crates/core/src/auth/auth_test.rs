@@ -49,7 +49,7 @@ use crate::email::{Mailer, testing::TestAsyncSmtpTransport};
 use crate::extract::Either;
 use crate::test_util::*;
 
-fn build_test_config_with_trivial_tokens() -> proto::Config {
+pub fn build_test_config_with_trivial_tokens() -> proto::Config {
   let mut config = crate::app_state::test_config();
   config.email.password_reset_template = Some(proto::EmailTemplate {
     subject: None,
@@ -63,10 +63,14 @@ fn build_test_config_with_trivial_tokens() -> proto::Config {
     subject: None,
     body: Some("{{ TOKEN }}".to_string()),
   });
+  config.email.oauth_unlink_template = Some(proto::EmailTemplate {
+    subject: None,
+    body: Some("{{ TOKEN }}".to_string()),
+  });
   return config;
 }
 
-async fn setup_state_and_test_user(
+pub async fn setup_state_and_test_user(
   email: &str,
   password: &str,
   config: Option<proto::Config>,
@@ -303,7 +307,7 @@ async fn register_test_user(
   ));
 }
 
-fn extract_email_verification_token(body: &str) -> String {
+pub fn extract_email_verification_token(body: &str) -> String {
   let verification_email_body: String = String::from_utf8_lossy(
     &quoted_printable::decode(body.as_bytes(), quoted_printable::ParseMode::Robust).unwrap(),
   )
@@ -1514,7 +1518,7 @@ async fn test_auth_otp_flow_using_username() {
 }
 
 #[tokio::test]
-async fn test_auth_annonymous_signin() {
+async fn test_auth_anonymous_signin() {
   let mailer = TestAsyncSmtpTransport::new();
   let state = test_state(Some(TestStateOptions {
     mailer: Some(Mailer::Smtp(Arc::new(mailer.clone()))),
