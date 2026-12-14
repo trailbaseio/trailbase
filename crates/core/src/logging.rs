@@ -1,10 +1,11 @@
 use axum::body::Body;
-use axum::http::{Request, header};
+use axum::http::{Request, Uri, header};
 use axum::response::Response;
 use const_format::formatcp;
 use flume::TrySendError;
 use serde::Serialize;
 use serde_json::json;
+use std::borrow::Cow;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tracing::Level;
@@ -158,11 +159,42 @@ const EVENT_NAME: &str = "http_event";
 pub(crate) const EVENT_TARGET: &str = "http_target";
 pub(crate) const LEVEL: Level = Level::INFO;
 
+fn redact_logged_uri(uri: &Uri) -> Cow<'_, str> {
+  const TOKEN_PATH_PREFIXES: &[(&str, &str)] = &[
+    (
+      "/api/auth/v1/verify_email/confirm/",
+      "/api/auth/v1/verify_email/confirm/[redacted]",
+    ),
+    (
+      "/api/auth/v1/change_email/confirm/",
+      "/api/auth/v1/change_email/confirm/[redacted]",
+    ),
+    (
+      "/api/auth/v1/oauth/unlink/confirm/",
+      "/api/auth/v1/oauth/unlink/confirm/[redacted]",
+    ),
+  ];
+
+  let path = uri.path();
+  for &(prefix, redacted) in TOKEN_PATH_PREFIXES {
+    if path.starts_with(prefix) {
+      return Cow::Borrowed(redacted);
+    }
+  }
+
+  if path.starts_with("/api/auth/v1/") && uri.query().is_some() {
+    return Cow::Borrowed(path);
+  }
+
+  return Cow::Owned(uri.to_string());
+}
+
 pub(super) fn sqlite_logger_make_span(
   ip_extractor: &crate::extract::ip::IpExtractor,
   request: &Request<Body>,
 ) -> Span {
   let headers = request.headers();
+  let logged_uri = redact_logged_uri(request.uri());
 
   // NOTE: "%" means print using fmt::Display, and "?" means fmt::Debug.
   return tracing::span!(
@@ -170,7 +202,7 @@ pub(super) fn sqlite_logger_make_span(
       LEVEL,
       SPAN_NAME,
       method = %request.method(),
-      uri = %request.uri(),
+      uri = %logged_uri,
       version = ?request.version(),
       host = get_header(headers, "host"),
       client_ip = ip_extractor.extract_ip(request).map(|ip| ip.to_string()),
@@ -589,5 +621,40 @@ mod tests {
 
     let duration = Duration::new(1, 250_000_000);
     assert_eq!(1250.0, as_millis_f64(&duration));
+  }
+
+  #[test]
+  fn test_redact_logged_uri() {
+    let cases = [
+      (
+        "/api/records/v1/books?limit=10",
+        "/api/records/v1/books?limit=10",
+      ),
+      (
+        "/api/auth/v1/verify_email/confirm/secret.jwt.token",
+        "/api/auth/v1/verify_email/confirm/[redacted]",
+      ),
+      (
+        "/api/auth/v1/change_email/confirm/secret.jwt.token?redirect_uri=/done",
+        "/api/auth/v1/change_email/confirm/[redacted]",
+      ),
+      (
+        "/api/auth/v1/oauth/unlink/confirm/secret.jwt.token",
+        "/api/auth/v1/oauth/unlink/confirm/[redacted]",
+      ),
+      (
+        "/api/auth/v1/oauth/google/callback?code=abc&state=xyz",
+        "/api/auth/v1/oauth/google/callback",
+      ),
+      (
+        "/api/auth/v1/verify_email/trigger?email=user@example.org",
+        "/api/auth/v1/verify_email/trigger",
+      ),
+    ];
+
+    for (raw, expected) in cases {
+      let uri: Uri = raw.parse().unwrap();
+      assert_eq!(redact_logged_uri(&uri), expected);
+    }
   }
 }
