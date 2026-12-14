@@ -1,3 +1,12 @@
+## v0.37.7
+
+- Revert update of JavaScript dependencies that broke the admin UI.
+- Add account link & unlink OAuth flows and UI. #315
+- Reject TOTP secret re-registration. Reported by Madhava 🙏
+- Consume OTP codes to avoid reuse within short TTL. Reported by Madhava 🙏
+- More strictly constrain WASM uninstall paths. Suggested by Madhava 🙏
+- Update dependencies.
+
 ## v0.37.6
 
 - Check `order` columns in record listings. Thanks Fangyi Cai 🙏
