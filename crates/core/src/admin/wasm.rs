@@ -2,9 +2,7 @@ use axum::{Json, extract::State};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use trailbase_wasm_common::manifest::Metadata;
-use trailbase_wasm_component_repo::{
-  download_component, install_wasm_component, remove_wasm_component, repo,
-};
+use trailbase_wasm_component_repo::{download_component, install_wasm_component, repo};
 use ts_rs::TS;
 
 use crate::admin::AdminError as Error;
@@ -241,7 +239,11 @@ pub async fn uninstall_wasm_component_handler(
   }
 
   let paths: Vec<PathBuf> = match request {
-    WasmComponentRequest::Path(p) => vec![PathBuf::from(p)],
+    WasmComponentRequest::Path(p) => {
+      //
+
+      vec![PathBuf::from(p)]
+    }
     WasmComponentRequest::RepoId(id) => {
       let r = repo();
       let Some(component_def) = r.get(&id) else {
@@ -259,8 +261,23 @@ pub async fn uninstall_wasm_component_handler(
   };
 
   for component_path in paths {
-    let path = state.data_dir().root().join(component_path);
-    if let Err(err) = remove_wasm_component(&path).await {
+    let root = state
+      .data_dir()
+      .root()
+      .canonicalize()
+      .map_err(|err| Error::Internal(err.into()))?;
+    let path = root
+      .join(&component_path)
+      .canonicalize()
+      .map_err(|err| Error::BadRequest(err.into()))?;
+
+    if path.extension().is_none_or(|ext| ext != "wasm") || !path.starts_with(&root) {
+      return Err(Error::BadRequest(
+        format!("invalid path: {component_path:?}").into(),
+      ));
+    }
+
+    if let Err(err) = std::fs::remove_file(&path) {
       log::warn!("Failed to remove {path:?}: {err}");
     }
   }

@@ -110,11 +110,6 @@ pub async fn download_component(
   return Ok((url, bytes));
 }
 
-pub async fn remove_wasm_component(component_path: &Path) -> Result<(), BoxError> {
-  fs::remove_file(component_path)?;
-  return Ok(());
-}
-
 pub async fn install_wasm_component(
   components_dir: &Path,
   path: impl AsRef<std::path::Path>,
