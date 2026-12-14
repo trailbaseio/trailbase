@@ -70,7 +70,7 @@ geos = { version = "11.3.1", default-features = false, features = ["geo", "json"
 http = { version = "1.6.0", default-features = false }
 http-body-util = { version = "0.1.5", default-features = false }
 hyper = { version = "1.13.1", default-features = false }
-itertools = { version = "0.15.0", default-features = false, features = ["use_std"] }
+itertools = { version = "0.16.0", default-features = false, features = ["use_std"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "rust_crypto"] }
 litegis = { version = "0.0.10", default-features = false }
 log = { version = "0.4.35", default-features = false }

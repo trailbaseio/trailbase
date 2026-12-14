@@ -32,7 +32,6 @@ overrides:
   form-data@>=4.0.0 <4.0.6: ^4.0.6
 audit:
   ignore: [
-    "GHSA-fc5q-39xc-vjpf", # picomatch: used for offline mdx parsing in startlight website.
     "GHSA-4x64-245j-54h4", # css-what: static website.
     "GHSA-2xp8-p559-r942", # css-what: static website.
     "GHSA-9j36-46c5-8qff", # css-what: static website.
