@@ -523,11 +523,12 @@ class ClientImpl implements Client {
     this.setTokenState(buildTokenState(undefined));
   }
 
-  public async changeEmail(email: string): Promise<void> {
+  public async changeEmail(email: string, totp?: string): Promise<void> {
     await this.fetch(`${authApiBasePath}/change_email`, {
       method: "POST",
       body: JSON.stringify({
         new_email: email,
+        totp,
       } as ChangeEmailRequest),
     });
   }

@@ -40,6 +40,15 @@ const profilePageUrl = `${base}/profile`;
         type="email"
         placeholder="Email"
         required
+        tabindex="1"
+      />
+
+      <TextFieldLabel>TOTP:</TextFieldLabel>
+      <TextFieldInput
+        name="totp"
+        type="text"
+        placeholder="For multi-factor accounts only"
+        required={false}
         tabindex="2"
       />
     </div>

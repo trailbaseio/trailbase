@@ -2,6 +2,14 @@
 
 export type ChangeUsernameRequest = { new_username: string | null, 
 /**
+ * Required TOTP, if user has multi-factor auth activated to avoid account takeover with stolen
+ * tokens.
+ *
+ * QUESTION: should we require a password to make account takeovers harder for single-factor
+ * accounts? Wouldn't work for OAuth accounts.
+ */
+totp: string | null, 
+/**
  * Success (and error if err_redirect_uri not present) redirect target for non-JSON requests.
  */
 redirect_uri: string | null, 

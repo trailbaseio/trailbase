@@ -8,6 +8,7 @@ use ts_rs::TS;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::app_state::AppState;
+use crate::auth::api::totp::new_totp;
 use crate::auth::jwt::EmailChangeTokenClaims;
 use crate::auth::util::{user_by_id, validate_and_normalize_email_address, validate_redirect};
 use crate::auth::{AuthError, HasRoot, User};
@@ -31,6 +32,13 @@ pub struct ChangeEmailRequest {
   /// Old email address. Only required in form mode.
   pub old_email: Option<String>,
   pub new_email: Option<String>,
+
+  /// Required TOTP, if user has multi-factor auth activated to avoid account takeover with stolen
+  /// tokens.
+  ///
+  /// QUESTION: should we require a password to make account takeovers harder for single-factor
+  /// accounts? Wouldn't work for OAuth accounts.
+  pub totp: Option<String>,
 
   #[serde(flatten)]
   pub params: ChangeEmailParams,
@@ -79,6 +87,27 @@ pub async fn change_email_request_handler(
     query.err_redirect_uri.or(request.params.err_redirect_uri),
   )?;
 
+  // Validate TOTP
+  let Ok(db_user) = user_by_id(&state, &user.id).await else {
+    return Err(AuthError::Forbidden);
+  };
+
+  if let Some(ref totp_secret) = db_user.totp_secret {
+    let Some(user_totp) = request.totp else {
+      return Err(AuthError::BadRequest("MFA user requires TOTP"));
+    };
+
+    let totp = new_totp(
+      &totp_rs::Secret::try_from_base32(totp_secret)
+        .map_err(|err| AuthError::Internal(err.into()))?,
+      None,
+      None,
+    )?;
+    if totp.check_current(&user_totp).is_none() {
+      return Err(AuthError::Unauthorized);
+    }
+  }
+
   let new_email = if let Some(new_email) = request.new_email {
     validate_and_normalize_email_address(&new_email)?
   } else {
@@ -124,10 +153,6 @@ pub async fn change_email_request_handler(
         return Err(AuthError::BadRequest("Cannot unset email"));
       }
     }
-  };
-
-  let Ok(db_user) = user_by_id(&state, &user.id).await else {
-    return Err(AuthError::Forbidden);
   };
 
   let old_email = db_user.email.as_deref().unwrap_or_default();

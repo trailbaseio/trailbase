@@ -30,6 +30,15 @@ const profilePageUrl = `${base}/profile`;
         name="new_username"
         type="text"
         placeholder="alice"
+        tabindex="1"
+      />
+
+      <TextFieldLabel>TOTP:</TextFieldLabel>
+      <TextFieldInput
+        name="totp"
+        type="text"
+        placeholder="For multi-factor accounts only"
+        required={false}
         tabindex="2"
       />
     </div>

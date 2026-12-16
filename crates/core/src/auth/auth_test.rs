@@ -1068,6 +1068,7 @@ async fn test_auth_change_username_flow() {
       user.clone(),
       Either::Json(ChangeUsernameRequest {
         new_username: Some("!invalid_handle".to_string()),
+        totp: None,
         params: ChangeUsernameParams::default(),
       }),
     )
@@ -1081,6 +1082,7 @@ async fn test_auth_change_username_flow() {
     user.clone(),
     Either::Json(ChangeUsernameRequest {
       new_username: Some("Foo".to_string()),
+      totp: None,
       params: ChangeUsernameParams::default(),
     }),
   )
@@ -1093,6 +1095,7 @@ async fn test_auth_change_username_flow() {
     user.clone(),
     Either::Json(ChangeUsernameRequest {
       new_username: None,
+      totp: None,
       params: ChangeUsernameParams::default(),
     }),
   )
