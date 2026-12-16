@@ -32,7 +32,7 @@ trailbase-sqlite = { workspace = true }
 trailbase-wasm-common = { workspace = true }
 trailbase-wasi-keyvalue = { workspace = true }
 tokio = { workspace = true }
-tracing = "0.1.44"
+tracing = "0.1.45"
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 wasmtime-wasi-http = { workspace = true }

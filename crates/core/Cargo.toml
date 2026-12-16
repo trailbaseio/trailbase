@@ -144,7 +144,7 @@ axum-test = "21.1.0"
 criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
 env_logger = { workspace = true }
 eventsource-stream = { version = "0.2.3", default-features = false }
-indoc = "2.0.8"
+indoc = "2.0.9"
 mimalloc = { workspace = true }
 quoted_printable = "0.5.2"
 rcgen = "0.14.12"

@@ -35,7 +35,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_repr = "0.1.21"
 thiserror = "2.0.21"
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = "2.5.9"
 
 [dev-dependencies]

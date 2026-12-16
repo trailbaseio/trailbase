@@ -38,7 +38,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 anyhow = "1.0.105"
-indoc = "2.0.8"
+indoc = "2.0.9"
 litegis = { workspace = true }
 rusqlite = { workspace = true }
 tokio = { workspace = true }

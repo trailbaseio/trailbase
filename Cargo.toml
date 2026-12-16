@@ -92,8 +92,8 @@ sqlite3-parser = "0.17.0"
 tokio = { version = "^1.54.2", default-features = false, features = ["fs", "io-std", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false }
 testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
-tracing = { version = "0.1.44", default-features = false }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["smallvec", "std", "fmt", "json"] }
+tracing = { version = "0.1.45", default-features = false }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["smallvec", "std", "fmt", "json"] }
 trailbase = { path = "crates/core", version = "0.2.0", default-features = false }
 trailbase-assets = { path = "crates/assets", version = "0.2.0" }
 trailbase-auth-config = { path = "crates/auth-config", version = "0.0.0" }
