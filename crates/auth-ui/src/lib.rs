@@ -308,7 +308,6 @@ async fn ui_otp_login_handler(
   let redirect_uri = query.redirect_uri.as_deref().unwrap_or(LOGIN_UI);
   let code = query.code.as_deref().unwrap_or_default();
 
-  // TODO: Hide ?email= in logging.
   let html = auth::OtpLoginTemplate {
     state: [
       auth::hidden_input("email", query.email),

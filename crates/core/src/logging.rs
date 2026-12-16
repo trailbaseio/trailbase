@@ -1,8 +1,9 @@
 use axum::body::Body;
-use axum::http::{Request, header};
+use axum::http::{Request, header, uri};
 use axum::response::Response;
 use const_format::formatcp;
 use flume::TrySendError;
+use itertools::Itertools;
 use serde::Serialize;
 use serde_json::json;
 use std::time::Duration;
@@ -158,6 +159,61 @@ const EVENT_NAME: &str = "http_event";
 pub(crate) const EVENT_TARGET: &str = "http_target";
 pub(crate) const LEVEL: Level = Level::INFO;
 
+struct RedactedUri<'a>(&'a uri::Uri);
+
+impl<'a> std::fmt::Display for RedactedUri<'a> {
+  // Taken from http::Uri's Display impl.
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let uri = self.0;
+
+    // if let Some(scheme) = uri.scheme() {
+    //   f.write_str(scheme.as_str())?;
+    //   f.write_str("://")?;
+    // }
+    //
+    // if let Some(authority) = uri.authority() {
+    //   f.write_str(authority.as_str())?;
+    // }
+
+    // RFC 9112 3.2.4: the absolute-form of an asterisk-form target has an
+    // empty path. Writing the `*` would make it part of the authority.
+    let path = uri.path();
+    if uri.authority().is_none() || path != "*" {
+      f.write_str(uri.path())?;
+    }
+
+    // Write query params.
+    if (path.starts_with("/_/auth/") || path.starts_with("/api/auth/"))
+      && let Ok(mut url) = url::Url::parse(&uri.to_string())
+    {
+      let filtered_query = url
+        .query_pairs()
+        .map(|(key, value)| {
+          return match key.as_ref() {
+            // NOTE: `_claims?=` is used for all JWT token claims passed via emailed URIs.
+            // `?email=...&code=...` is used for log-in via OTP.
+            "_claims" | "email" => format!("{key}=<redacted>"),
+            _ => format!("{key}={value}"),
+          };
+        })
+        .join("&");
+
+      if filtered_query.is_empty() {
+        url.set_query(None);
+      } else {
+        url.set_query(Some(&filtered_query));
+      }
+    } else {
+      if let Some(query) = uri.query() {
+        f.write_str("?")?;
+        f.write_str(query)?;
+      }
+    }
+
+    return Ok(());
+  }
+}
+
 pub(super) fn sqlite_logger_make_span(
   ip_extractor: &crate::extract::ip::IpExtractor,
   request: &Request<Body>,
@@ -170,7 +226,7 @@ pub(super) fn sqlite_logger_make_span(
       LEVEL,
       SPAN_NAME,
       method = %request.method(),
-      uri = %request.uri(),
+      uri = %RedactedUri(request.uri()),
       version = ?request.version(),
       host = get_header(headers, "host"),
       client_ip = ip_extractor.extract_ip(request).map(|ip| ip.to_string()),
