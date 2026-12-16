@@ -68,13 +68,9 @@ impl Guest for Endpoints {
         },
       ),
       routing::get(
-        "/_/auth/reset_password/update/{password_reset_token}",
+        "/_/auth/reset_password/update",
         async |req: Request| -> Result<Response, HttpError> {
-          // QUESTION: Should this be a query rather than a parameter?
-          let password_reset_token = req
-            .path_param("password_reset_token")
-            .ok_or_else(|| internal("missing token"))?;
-          return ui_reset_password_update_handler(req.query_parse()?, password_reset_token).await;
+          return ui_reset_password_update_handler(req.query_parse()?).await;
         },
       ),
       routing::get(
@@ -99,6 +95,12 @@ impl Guest for Endpoints {
             .user()
             .ok_or_else(|| HttpError::status(StatusCode::UNAUTHORIZED))?;
           return ui_change_username_handler(req.query_parse()?, user).await;
+        },
+      ),
+      routing::get(
+        "/_/auth/unlink/update",
+        async |req: Request| -> Result<Response, HttpError> {
+          return ui_unlink_oauth_update_handler(req.query_parse()?).await;
         },
       ),
       // Admin UI routes.
@@ -306,6 +308,7 @@ async fn ui_otp_login_handler(
   let redirect_uri = query.redirect_uri.as_deref().unwrap_or(LOGIN_UI);
   let code = query.code.as_deref().unwrap_or_default();
 
+  // TODO: Hide ?email= in logging.
   let html = auth::OtpLoginTemplate {
     state: [
       auth::hidden_input("email", query.email),
@@ -375,16 +378,17 @@ async fn ui_reset_password_request_handler(
 pub struct ResetPasswordUpdateQuery {
   redirect_uri: Option<String>,
   alert: Option<String>,
+  #[serde(rename = "_claims")]
+  claims: String,
 }
 
 async fn ui_reset_password_update_handler(
   query: ResetPasswordUpdateQuery,
-  password_reset_token: &str,
 ) -> Result<Response, HttpError> {
   let html = auth::ResetPasswordUpdateTemplate {
     state: [
       auth::redirect_uri(query.redirect_uri.as_ref()),
-      auth::hidden_input("password_reset_token", Some(&password_reset_token)),
+      auth::hidden_input("password_reset_token", Some(&query.claims)),
     ]
     .join("\n"),
     alert: query.alert.as_deref().unwrap_or_default(),
@@ -450,6 +454,30 @@ async fn ui_change_username_handler(
       auth::redirect_uri(Some(redirect_uri)),
       auth::hidden_input("err_redirect_uri", Some(CHANGE_USERNAME_UI)),
       auth::hidden_input("csrf_token", Some(&user.csrf_token)),
+    ]
+    .join("\n"),
+    alert: query.alert.as_deref().unwrap_or_default(),
+  }
+  .render();
+
+  return Ok(Html(html.map_err(internal)?).into_response());
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UnlinkOAuthUpdateQuery {
+  redirect_uri: Option<String>,
+  alert: Option<String>,
+  #[serde(rename = "_claims")]
+  claims: String,
+}
+
+async fn ui_unlink_oauth_update_handler(
+  query: UnlinkOAuthUpdateQuery,
+) -> Result<Response, HttpError> {
+  let html = auth::UnlinkOAuthUpdateTemplate {
+    state: [
+      auth::redirect_uri(query.redirect_uri.as_ref()),
+      auth::hidden_input("claims", Some(&query.claims)),
     ]
     .join("\n"),
     alert: query.alert.as_deref().unwrap_or_default(),

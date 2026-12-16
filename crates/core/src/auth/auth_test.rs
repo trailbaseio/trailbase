@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Json, Path, Query, State};
+use axum::extract::{Extension, Json, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use base64::prelude::*;
@@ -256,8 +256,10 @@ async fn register_test_user(
 
     let _ = email_verification_confirm_handler(
       State(state.clone()),
-      Path(verification_email_token.clone()),
-      Query(VerifyEmailParams::default()),
+      Query(VerifyEmailParams {
+        claims: verification_email_token.clone(),
+        ..Default::default()
+      }),
     )
     .await?;
   }
@@ -971,8 +973,10 @@ async fn test_auth_change_email_flow() {
 
   let _ = change_email::change_email_confirm_handler(
     State(state.clone()),
-    Path(change_email_token.clone()),
-    Query(ChangeEmailConfigParams { redirect_uri: None }),
+    Query(ChangeEmailConfigParams {
+      claims: change_email_token.clone(),
+      redirect_uri: None,
+    }),
     Extension(HasRoot(false)),
   )
   .await
@@ -1604,8 +1608,10 @@ async fn test_auth_anonymous_signin() {
 
   email_verification_confirm_handler(
     State(state.clone()),
-    Path(verification_email_token.clone()),
-    Query(VerifyEmailParams::default()),
+    Query(VerifyEmailParams {
+      claims: verification_email_token.clone(),
+      ..Default::default()
+    }),
   )
   .await
   .unwrap();
@@ -1703,8 +1709,10 @@ async fn test_auth_refresh_after_anonymous_promotion() {
 
   email_verification_confirm_handler(
     State(state.clone()),
-    Path(verification_email_token.clone()),
-    Query(VerifyEmailParams::default()),
+    Query(VerifyEmailParams {
+      claims: verification_email_token.clone(),
+      ..Default::default()
+    }),
   )
   .await
   .unwrap();

@@ -389,6 +389,7 @@ export function EmailSettings(props: CommonProps) {
                         "APP_NAME",
                         "EMAIL",
                         "SITE_URL",
+                        "TOKEN",
                       ]}
                     />
                   </AccordionContent>

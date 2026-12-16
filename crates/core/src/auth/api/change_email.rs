@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use const_format::formatcp;
@@ -193,6 +193,11 @@ pub async fn change_email_request_handler(
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(crate) struct ChangeEmailConfigParams {
+  /// The token claims round-tripped via email link.
+  #[serde(rename = "_claims")]
+  pub claims: String,
+
+  ///  Redirect URI.
   pub redirect_uri: Option<String>,
 }
 
@@ -208,7 +213,6 @@ pub(crate) struct ChangeEmailConfigParams {
 )]
 pub async fn change_email_confirm_handler(
   State(state): State<AppState>,
-  Path(email_verification_token): Path<String>,
   Query(query): Query<ChangeEmailConfigParams>,
   Extension(HasRoot(has_root)): Extension<HasRoot>,
   // user: Option<User>,
@@ -218,7 +222,7 @@ pub async fn change_email_confirm_handler(
   }
 
   let redirect_uri = validate_redirect(&state, query.redirect_uri)?;
-  let claims = EmailChangeTokenClaims::decode(state.jwt(), &email_verification_token)
+  let claims = EmailChangeTokenClaims::decode(state.jwt(), &query.claims)
     .map_err(|_err| AuthError::BadRequest("Invalid token"))?;
 
   const QUERY: &str = formatcp!(

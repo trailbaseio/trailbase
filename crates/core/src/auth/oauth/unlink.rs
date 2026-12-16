@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::Duration;
@@ -94,13 +94,16 @@ pub struct UnlinkOAuthConfirmRequest {
   pub new_password: String,
   pub new_password_repeat: Option<String>,
 
+  // The token claims round-tripped via email => auth-ui form => here.
+  pub claims: String,
+
   #[serde(flatten)]
   pub params: UnlinkOAuthParams,
 }
 
 #[utoipa::path(
   post,
-  path = "/oauth/unlink/confirm/{email_verification_code}",
+  path = "/oauth/unlink/update",
   tag = "auth",
   params(UnlinkOAuthParams),
   request_body = UnlinkOAuthConfirmRequest,
@@ -111,7 +114,6 @@ pub struct UnlinkOAuthConfirmRequest {
 )]
 pub async fn unlink_oauth_confirm_handler(
   State(state): State<AppState>,
-  Path(unlink_oauth_token): Path<String>,
   Query(query): Query<UnlinkOAuthParams>,
   // user: User,
   Extension(HasRoot(has_root)): Extension<HasRoot>,
@@ -133,7 +135,7 @@ pub async fn unlink_oauth_confirm_handler(
     query.err_redirect_uri.or(request.params.err_redirect_uri),
   )?;
 
-  let claims = UnlinkOAuthTokenClaims::from_unlink_oauth_token(state.jwt(), &unlink_oauth_token)
+  let claims = UnlinkOAuthTokenClaims::from_unlink_oauth_token(state.jwt(), &request.claims)
     .map_err(|_err| AuthError::BadRequest("Invalid token"))?;
 
   let user_id = b64_to_uuid(&claims.sub).map_err(|_err| AuthError::BadRequest("Invalid sub"))?;

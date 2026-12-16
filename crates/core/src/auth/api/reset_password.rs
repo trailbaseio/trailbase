@@ -144,8 +144,7 @@ pub struct ResetPasswordUpdateRequest {
   pub password: String,
   pub password_repeat: String,
 
-  // NOTE: This is a token. It used to be a code.
-  #[serde(alias = "password_reset_code")]
+  /// Token claims round-tripped via email => auth-ui => here.
   pub password_reset_token: String,
 
   #[serde(flatten)]

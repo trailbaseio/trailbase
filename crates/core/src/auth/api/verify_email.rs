@@ -1,4 +1,4 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::Duration;
@@ -91,12 +91,17 @@ pub async fn email_verification_request_handler(
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(crate) struct VerifyEmailParams {
-  redirect_uri: Option<String>,
+  /// The token claims round-tripped via email link.
+  #[serde(rename = "_claims")]
+  pub claims: String,
+
+  ///  Redirect URI.
+  pub redirect_uri: Option<String>,
 }
 
 #[utoipa::path(
   get,
-  path = "/verify_email/confirm/{email_verification_token}",
+  path = "/verify_email/confirm",
   tag = "auth",
   responses(
     (status = 200, description = "Email verified, when redirect_uri not present"),
@@ -107,12 +112,11 @@ pub(crate) struct VerifyEmailParams {
 )]
 pub(crate) async fn email_verification_confirm_handler(
   State(state): State<AppState>,
-  Path(email_verification_token): Path<String>,
   Query(query): Query<VerifyEmailParams>,
 ) -> Result<Response, AuthError> {
   let redirect_uri = validate_redirect(&state, query.redirect_uri)?;
 
-  let claims = EmailVerificationTokenClaims::decode(state.jwt(), &email_verification_token)
+  let claims = EmailVerificationTokenClaims::decode(state.jwt(), &query.claims)
     .map_err(|_err| AuthError::BadRequest("invalid token"))?;
 
   let user_id = b64_to_uuid(&claims.sub).map_err(|_err| AuthError::Unauthorized)?;
@@ -262,8 +266,10 @@ mod tests {
     assert!(matches!(
       email_verification_confirm_handler(
         State(state.clone()),
-        Path(wrong_token),
-        Query(VerifyEmailParams::default()),
+        Query(VerifyEmailParams {
+          claims: wrong_token,
+          ..Default::default()
+        }),
       )
       .await,
       Err(AuthError::Unauthorized)
@@ -272,8 +278,10 @@ mod tests {
     // Confirming with the matching subject succeeds once and clears unverified_email.
     email_verification_confirm_handler(
       State(state.clone()),
-      Path(token.clone()),
-      Query(VerifyEmailParams::default()),
+      Query(VerifyEmailParams {
+        claims: token.clone(),
+        ..Default::default()
+      }),
     )
     .await
     .unwrap();
@@ -293,8 +301,10 @@ mod tests {
     assert!(matches!(
       email_verification_confirm_handler(
         State(state),
-        Path(token),
-        Query(VerifyEmailParams::default()),
+        Query(VerifyEmailParams {
+          claims: token,
+          ..Default::default()
+        }),
       )
       .await,
       Err(AuthError::Unauthorized)

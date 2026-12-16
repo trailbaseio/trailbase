@@ -103,6 +103,13 @@ pub struct ChangeUsernameTemplate<'a> {
   pub alert: &'a str,
 }
 
+#[derive(Template)]
+#[template(path = "unlink/update/index.html")]
+pub struct UnlinkOAuthUpdateTemplate<'a> {
+  pub state: String,
+  pub alert: &'a str,
+}
+
 pub fn hidden_input<T>(name: &str, value: Option<T>) -> String
 where
   T: AsRef<str>,

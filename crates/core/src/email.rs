@@ -130,9 +130,9 @@ impl Email {
     let site_url = get_site_url(state);
     let verification_url = site_url
       .join(&if let Some(ref redirect_uri) = redirect_uri {
-        format!("/{AUTH_API_PATH}/verify_email/confirm/{email_verification_token}?redirect_uri={redirect_uri}")
+        format!("/{AUTH_API_PATH}/verify_email/confirm?_claims={email_verification_token}&redirect_uri={redirect_uri}")
       } else {
-        format!("/{AUTH_API_PATH}/verify_email/confirm/{email_verification_token}")
+        format!("/{AUTH_API_PATH}/verify_email/confirm?_claims={email_verification_token}")
       })
       .map_err(|_err| EmailError::Internal("Invalid URL".into()))?;
 
@@ -176,9 +176,9 @@ impl Email {
     let site_url = get_site_url(state);
     let verification_url = site_url
       .join(&if let Some(ref redirect_uri)  = redirect_uri {
-        format!("/{AUTH_API_PATH}/change_email/confirm/{email_verification_token}?redirect_uri={redirect_uri}")
+        format!("/{AUTH_API_PATH}/change_email/confirm?_claims={email_verification_token}&redirect_uri={redirect_uri}")
       } else {
-        format!("/{AUTH_API_PATH}/change_email/confirm/{email_verification_token}")
+        format!("/{AUTH_API_PATH}/change_email/confirm?_claims={email_verification_token}")
       })
       .map_err(|_err| EmailError::Internal("Invalid URL".into()))?;
 
@@ -514,7 +514,7 @@ pub mod testing {
       assert_eq!(email.subject, "Verify your Email Address for TrailBase");
       assert!(email.body.contains("Welcome foo@bar.org"));
       assert!(email.body.contains(&format!(
-        "https://test.org/api/auth/v1/verify_email/confirm/{code}?redirect_uri=/target"
+        "https://test.org/api/auth/v1/verify_email/confirm?_claims={code}&redirect_uri=/target"
       )));
     }
 
@@ -524,7 +524,7 @@ pub mod testing {
       assert_eq!(email.subject, "Change your Email Address for TrailBase");
       assert!(
         email.body.contains(&format!(
-          "https://test.org/api/auth/v1/change_email/confirm/{code}?redirect_uri=/target"
+          "https://test.org/api/auth/v1/change_email/confirm?_claims={code}&redirect_uri=/target"
         )),
         "{}",
         email.body
@@ -536,7 +536,7 @@ pub mod testing {
       assert_eq!(email.subject, "Reset your Password for TrailBase");
       assert!(
         email.body.contains(&format!(
-          "https://test.org/_/auth/reset_password/update/{code}"
+          "https://test.org/_/auth/reset_password/update?_claims={code}"
         )),
         "{}",
         email.body
@@ -565,7 +565,7 @@ pub mod testing {
       assert!(
         email
           .body
-          .contains("https://test.org/_/auth/oauth/unlink/confirm")
+          .contains("https://test.org/_/auth/unlink/update?_claims=")
       );
     }
   }

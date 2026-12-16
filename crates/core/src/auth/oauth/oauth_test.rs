@@ -874,12 +874,12 @@ async fn test_oauth_link_unlink() {
 
   unlink_oauth_confirm_handler(
     State(state.clone()),
-    Path(verification_email_token),
     Query(LinkOAuthParams::default()),
     Extension(HasRoot(false)),
     Either::Json(UnlinkOAuthConfirmRequest {
       new_password: password.to_string(),
       new_password_repeat: None,
+      claims: verification_email_token,
       params: Default::default(),
     }),
   )
