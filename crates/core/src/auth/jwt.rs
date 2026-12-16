@@ -34,11 +34,18 @@ pub enum JwtHelperError {
 pub enum TokenType {
   #[default]
   Unknown = 0,
+  /// Passed as headers or cookies.
   Auth = 1,
+  /// Passed as MFA POST login request.
   PendingAuth = 2,
+  /// Passed first to auth-ui (to choose a new password) via URI and then passed to API as form
+  /// request.
   ResetPassword = 3,
+  /// Passed from email via URI.
   ChangeEmail = 4,
+  /// Passed from email via URI.
   VerifyEmail = 5,
+  /// Passed from email via URI.
   UnlinkOAuth = 6,
 }
 

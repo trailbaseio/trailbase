@@ -70,6 +70,7 @@ impl Guest for Endpoints {
       routing::get(
         "/_/auth/reset_password/update/{password_reset_token}",
         async |req: Request| -> Result<Response, HttpError> {
+          // QUESTION: Should this be a query rather than a parameter?
           let password_reset_token = req
             .path_param("password_reset_token")
             .ok_or_else(|| internal("missing token"))?;
