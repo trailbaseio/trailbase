@@ -377,7 +377,6 @@ async fn ui_reset_password_request_handler(
 pub struct ResetPasswordUpdateQuery {
   redirect_uri: Option<String>,
   alert: Option<String>,
-  #[serde(rename = "_claims")]
   claims: String,
 }
 
@@ -466,7 +465,6 @@ async fn ui_change_username_handler(
 pub struct UnlinkOAuthUpdateQuery {
   redirect_uri: Option<String>,
   alert: Option<String>,
-  #[serde(rename = "_claims")]
   claims: String,
 }
 

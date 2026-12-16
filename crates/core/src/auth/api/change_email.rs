@@ -194,7 +194,6 @@ pub async fn change_email_request_handler(
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(crate) struct ChangeEmailConfigParams {
   /// The token claims round-tripped via email link.
-  #[serde(rename = "_claims")]
   pub claims: String,
 
   ///  Redirect URI.

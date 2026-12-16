@@ -92,7 +92,6 @@ pub async fn email_verification_request_handler(
 #[derive(Debug, Default, Deserialize, IntoParams)]
 pub(crate) struct VerifyEmailParams {
   /// The token claims round-tripped via email link.
-  #[serde(rename = "_claims")]
   pub claims: String,
 
   ///  Redirect URI.

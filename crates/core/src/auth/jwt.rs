@@ -38,14 +38,14 @@ pub enum TokenType {
   Auth = 1,
   /// Passed as MFA POST login request.
   PendingAuth = 2,
-  /// Passed first to auth-ui (to choose a new password) via `?_claims=` and then passed to API as
+  /// Passed first to auth-ui (to choose a new password) via `?claims=` and then passed to API as
   /// form request.
   ResetPassword = 3,
-  /// Passed from email via `?_claims=` query param.
+  /// Passed from email via `?claims=` query param.
   ChangeEmail = 4,
-  /// Passed from email via `?_claims=` query param.
+  /// Passed from email via `?claims=` query param.
   VerifyEmail = 5,
-  /// Passed first to auth-ui (to choose a new password) via `?_claims=` and then passed to API as
+  /// Passed first to auth-ui (to choose a new password) via `?claims=` and then passed to API as
   /// form request.
   UnlinkOAuth = 6,
 }

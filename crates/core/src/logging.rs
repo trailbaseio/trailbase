@@ -190,9 +190,9 @@ impl<'a> std::fmt::Display for RedactedUri<'a> {
         .query_pairs()
         .map(|(key, value)| {
           return match key.as_ref() {
-            // NOTE: `_claims?=` is used for all JWT token claims passed via emailed URIs.
+            // NOTE: `claims?=` is used for all JWT token claims passed via emailed URIs.
             // `?email=...&code=...` is used for log-in via OTP.
-            "_claims" | "email" => format!("{key}=<redacted>"),
+            "claims" | "email" => format!("{key}=<redacted>"),
             _ => format!("{key}={value}"),
           };
         })
