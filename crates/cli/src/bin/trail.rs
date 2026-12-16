@@ -66,7 +66,11 @@ async fn async_main(
 
       let (_new, state) = AppState::init(InitArgs {
         data_dir: data_dir.clone(),
-        public_url: public_url.clone(),
+        public_url: if cmd.dev {
+          public_url.or_else(|| url::Url::parse(&format!("http://{}", cmd.address)).ok())
+        } else {
+          public_url.clone()
+        },
         geoip_db_path: cmd.geoip_db_path.clone(),
         read_only: cmd.read_only,
         dev: cmd.dev,
