@@ -229,7 +229,8 @@ pub(crate) fn remove_cookie(cookies: &Cookies, key: &'static str) {
       "".to_string(),
       Duration::seconds(1),
       /* tls_only= */ false,
-      SameSite::None,
+      // Use Lax. Browsers reject None w/o secure=1.
+      SameSite::Lax,
     ));
   }
 }
