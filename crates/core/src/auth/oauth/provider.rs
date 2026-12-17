@@ -1,9 +1,13 @@
 use async_trait::async_trait;
-use oauth2::{AuthType, EndpointNotSet, EndpointSet, StandardRevocableToken};
+use oauth2::{
+  AuthType, AuthorizationCode, EndpointNotSet, EndpointSet, PkceCodeVerifier,
+  StandardRevocableToken,
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::auth::AuthError;
+use crate::auth::oauth::ReqwestClient;
 use crate::config::proto;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -72,6 +76,28 @@ pub trait OAuthProvider {
   fn settings(&self) -> Result<OAuthClientSettings, AuthError>;
 
   fn oauth_scopes(&self, user_identifier: proto::UserIdentifier) -> Vec<String>;
+
+  fn uses_provider_pkce(&self) -> bool {
+    true
+  }
+
+  async fn exchange_code(
+    &self,
+    http_client: &reqwest::Client,
+    oauth_client: &OAuthClient,
+    auth_code: String,
+    server_pkce_code_verifier: String,
+  ) -> Result<TokenResponse, AuthError> {
+    oauth_client
+      .exchange_code(AuthorizationCode::new(auth_code))
+      .set_pkce_verifier(PkceCodeVerifier::new(server_pkce_code_verifier))
+      .request_async(&ReqwestClient(http_client))
+      .await
+      .or_else(|err| match err {
+        oauth2::RequestTokenError::Parse(path, resp) => self.parse_token_response(&path, &resp),
+        err => Err(AuthError::FailedDependency(err.into())),
+      })
+  }
 
   async fn get_user(
     &self,
