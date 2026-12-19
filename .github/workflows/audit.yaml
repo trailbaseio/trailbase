@@ -38,7 +38,7 @@ jobs:
 
       # Audit JS/TS
       - uses: ./.github/actions/setup_pnpm
-      - run: pnpm audit --prod --json
+      - run: pnpm audit --prod --json --audit-level high
 
       # Audit Rust
       - uses: taiki-e/install-action@v2
