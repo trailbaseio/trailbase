@@ -2,8 +2,11 @@ use axum::response::sse::Event as SseEvent;
 use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 use std::sync::Arc;
+use trailbase_schema::json::{FileMetadataSanitizer, record_to_json_expand_ref};
 
-use crate::records::RecordError;
+use crate::AppState;
+use crate::records::file_token::build_file_metadata_sanitizer;
+use crate::records::{RecordApi, RecordError};
 
 pub type Record = Vec<(String, trailbase_sqlite::Value)>;
 
@@ -72,34 +75,131 @@ impl EventPayload {
   #[inline]
   pub fn into_sse_event(
     self: Arc<EventPayload>,
-    seq: Option<i64>,
+    state: &AppState,
+    api: &RecordApi,
+    seq: i64,
   ) -> Result<SseEvent, RecordError> {
     /// What's ultimately serialized and sent to clients. Contains a per-subscription sequence number
     /// to discover event loss.
-    #[derive(Debug, Clone, Serialize, PartialEq)]
-    pub struct ChangeEvent {
-      #[serde(flatten)]
-      event: Arc<EventPayload>,
-      // Sequence number is counted by each subscription handler to detect event loss due to network
-      // issues.
-      // NOTE: Is signed because Avro doesn't support unsigned.
-      #[serde(skip_serializing_if = "Option::is_none")]
-      seq: Option<i64>,
+    #[derive(Clone, Serialize)]
+    #[serde(untagged)]
+    pub enum ChangeEvent<'a> {
+      Forward {
+        #[serde(flatten)]
+        event: Arc<EventPayload>,
+        // Sequence number is counted by each subscription handler to detect event loss due to network
+        // issues.
+        // NOTE: Is signed because Avro doesn't support unsigned.
+        seq: i64,
+      },
+      Insert {
+        #[serde(rename = "Insert")]
+        insert: trailbase_schema::json::Value<'a>,
+        seq: i64,
+      },
+      Update {
+        #[serde(rename = "Update")]
+        update: trailbase_schema::json::Value<'a>,
+        seq: i64,
+      },
+      Delete {
+        #[serde(rename = "Delete")]
+        delete: trailbase_schema::json::Value<'a>,
+        seq: i64,
+      },
     }
 
-    return match *self {
-      Self::Ping => Ok(SseEvent::default().comment("ping")),
-      _ => {
-        let ev = ChangeEvent { event: self, seq };
-        let s = serde_json::to_string(&ev).map_err(|err| RecordError::Internal(err.into()))?;
-        Ok(SseEvent::default().data(&s))
+    fn build_record<'a>(
+      state: &AppState,
+      api: &'a RecordApi,
+      record: &'a Record,
+    ) -> Result<trailbase_schema::json::Value<'a>, RecordError> {
+      let file_metadata_sanitizer = if api.has_file_columns() {
+        let record_id = record
+          .iter()
+          .find(|(k, _v)| {
+            return *k == api.record_pk_column().column.name;
+          })
+          .ok_or(RecordError::Internal("pk not found".into()))?;
+
+        Some(build_file_metadata_sanitizer(
+          state.file_token_key(),
+          api.table_name(),
+          &record_id.1,
+        ))
+      } else {
+        None
+      };
+
+      let json_obj = record_to_json_expand_ref(
+        api.columns(),
+        api.expand(),
+        record,
+        // NOTE: We don't support actual expansion for subscriptions.
+        None,
+        file_metadata_sanitizer
+          .as_ref()
+          .map(|sanitizer| sanitizer as &FileMetadataSanitizer),
+      )
+      .map_err(|err| RecordError::Internal(err.into()))?;
+
+      return Ok(trailbase_schema::json::Value::Object(json_obj));
+    }
+
+    let ev: ChangeEvent = match &*self {
+      Self::Ping => {
+        return Ok(SseEvent::default().comment("ping"));
       }
+      Self::Insert { record, .. } => {
+        if api.has_excluded_columns() || !api.expand().is_empty() {
+          ChangeEvent::Insert {
+            insert: build_record(state, api, record)?,
+            seq,
+          }
+        } else {
+          ChangeEvent::Forward { event: self, seq }
+        }
+      }
+      Self::Update { record, .. } => {
+        if api.has_excluded_columns() || !api.expand().is_empty() {
+          ChangeEvent::Update {
+            update: build_record(state, api, record)?,
+            seq,
+          }
+        } else {
+          ChangeEvent::Forward { event: self, seq }
+        }
+      }
+      Self::Delete { record, .. } => {
+        if api.has_excluded_columns() || !api.expand().is_empty() {
+          ChangeEvent::Delete {
+            delete: build_record(state, api, record)?,
+            seq,
+          }
+        } else {
+          ChangeEvent::Forward { event: self, seq }
+        }
+      }
+      Self::Error(_) => ChangeEvent::Forward { event: self, seq },
     };
+
+    let s = serde_json::to_string(&ev).map_err(|err| RecordError::Internal(err.into()))?;
+    return Ok(SseEvent::default().data(&s));
   }
 
   #[cfg(feature = "ws")]
   #[inline]
-  pub fn into_ws_event(self: Arc<EventPayload>) -> Result<axum::extract::ws::Message, RecordError> {
+  pub fn into_ws_event(
+    self: Arc<EventPayload>,
+    state: &AppState,
+    api: &RecordApi,
+  ) -> Result<axum::extract::ws::Message, RecordError> {
+    if api.has_excluded_columns() {
+      return Err(RecordError::Internal(
+        "APIs with excluded columns not yet supported in WS mode".into(),
+      ));
+    }
+
     return match *self {
       Self::Ping => Err(RecordError::Internal("not implemented".into())),
       _ => Ok(axum::extract::ws::Message::Text(

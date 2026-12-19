@@ -94,6 +94,7 @@ pub async fn add_subscription_sse_and_ws_handler(
 
 struct ValidateEventArgs {
   state: AppState,
+  api: RecordApi,
   // TODO: We could probably do with a subset of information from the `Subscription` and keep it
   // internal.
   subscription: Arc<Subscription>,
@@ -150,7 +151,7 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_table_subscription(api, user, filter)
+        .add_table_subscription(api.clone(), user, filter)
         .await?;
 
       // Send an immediate comment to flush SSE headers and establish the connection
@@ -160,6 +161,7 @@ pub async fn subscribe_sse(
         AtomicI64::default(),
         ValidateEventArgs {
           state,
+          api,
           subscription,
           expected_candidate_seq: AtomicI64::default(),
         },
@@ -177,7 +179,13 @@ pub async fn subscribe_sse(
               validate_event(validate_args, ev)
                 .await
                 .unwrap_or_default()
-                .map(|ev| ev.into_sse_event(Some(seq.fetch_add(1, Ordering::SeqCst))))
+                .map(|ev| {
+                  return ev.into_sse_event(
+                    &validate_args.state,
+                    &validate_args.api,
+                    seq.fetch_add(1, Ordering::SeqCst),
+                  );
+                })
             };
           }))
           .keep_alive(KeepAlive::default()),
@@ -212,7 +220,7 @@ pub async fn subscribe_sse(
 
       let (receiver, subscription) = state
         .subscription_manager()
-        .add_record_subscription(api, record_id, user)
+        .add_record_subscription(api.clone(), record_id, user)
         .await?;
 
       // Send an immediate comment to flush SSE headers and establish the connection
@@ -222,6 +230,7 @@ pub async fn subscribe_sse(
         AtomicI64::default(),
         ValidateEventArgs {
           state,
+          api,
           subscription,
           expected_candidate_seq: AtomicI64::default(),
         },
@@ -240,17 +249,23 @@ pub async fn subscribe_sse(
 
                   match validate_event(validate_args, ev).await {
                     Ok(None) => stream::empty().boxed(),
-                    Ok(Some(ev)) => stream::once(std::future::ready(
-                      ev.into_sse_event(Some(seq.fetch_add(1, Ordering::SeqCst))),
-                    ))
-                    .boxed(),
+                    Ok(Some(ev)) => {
+                      return stream::once(std::future::ready(ev.into_sse_event(
+                        &validate_args.state,
+                        &validate_args.api,
+                        seq.fetch_add(1, Ordering::SeqCst),
+                      )))
+                      .boxed();
+                    }
                     Err(_) => {
                       // Death sentence for record subscriptions to not have access
                       stream::iter(vec![
                         // First send an error event to the user.
-                        ACCESS_DENIED_EVENT
-                          .clone()
-                          .into_sse_event(Some(seq.fetch_add(1, Ordering::SeqCst))),
+                        ACCESS_DENIED_EVENT.clone().into_sse_event(
+                          &validate_args.state,
+                          &validate_args.api,
+                          seq.fetch_add(1, Ordering::SeqCst),
+                        ),
                         // Then terminate the stream via the `take_while` below.
                         Err(RecordError::Forbidden),
                       ])
@@ -334,6 +349,7 @@ pub async fn subscribe_ws(
 
   async fn broker<S: SinkExt<Message> + std::marker::Unpin>(
     state: AppState,
+    api: RecordApi,
     subscription: Arc<Subscription>,
     // Receive events from SQLite
     receiver: AutoCleanupEventStream,
@@ -343,6 +359,7 @@ pub async fn subscribe_ws(
   ) {
     let validate_args = ValidateEventArgs {
       state,
+      api,
       subscription,
       expected_candidate_seq: AtomicI64::default(),
     };
@@ -359,7 +376,7 @@ pub async fn subscribe_ws(
             // Death sentence for record subscriptions to not have access
             let _ = ACCESS_DENIED_EVENT
               .clone()
-              .into_ws_event()
+              .into_ws_event(&validate_args.state, &validate_args.api)
               .map(|ev| sender.send(ev));
             return;
           } else {
@@ -368,7 +385,7 @@ pub async fn subscribe_ws(
         }
       };
 
-      match payload.into_ws_event() {
+      match payload.into_ws_event(&validate_args.state, &validate_args.api) {
         Ok(msg) => {
           if let Err(_value) = sender.send(msg).await {
             log::debug!("Sending WS event to client failed");
@@ -449,14 +466,14 @@ pub async fn subscribe_ws(
 
         let Ok((receiver, subscription)) = state
           .subscription_manager()
-          .add_table_subscription(api, user, filter)
+          .add_table_subscription(api.clone(), user, filter)
           .await
         else {
           abort(&mut ws_sender, Code::Unexpected, "subscription failed").await;
           return;
         };
 
-        broker(state, subscription, receiver, &mut ws_sender, false).await
+        broker(state, api, subscription, receiver, &mut ws_sender, false).await
       }))
     }
     _ => {
@@ -504,14 +521,14 @@ pub async fn subscribe_ws(
 
         let Ok((receiver, subscription)) = state
           .subscription_manager()
-          .add_record_subscription(api, record_id, user)
+          .add_record_subscription(api.clone(), record_id, user)
           .await
         else {
           abort(&mut ws_sender, Code::Unexpected, "state").await;
           return;
         };
 
-        broker(state, subscription, receiver, &mut ws_sender, true).await;
+        broker(state, api, subscription, receiver, &mut ws_sender, true).await;
       }))
     }
   };

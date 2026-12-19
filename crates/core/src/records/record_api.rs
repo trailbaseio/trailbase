@@ -41,6 +41,7 @@ pub(crate) struct RecordApiSchema {
   record_pk_column: ColumnMetadata,
   column_metadata: Vec<ColumnMetadata>,
 
+  excluded_columns: Vec<String>,
   has_file_columns: bool,
   user_id_columns: Vec<usize>,
 
@@ -92,6 +93,7 @@ impl RecordApiSchema {
       is_table: true,
       record_pk_column: record_pk_column.clone(),
       column_metadata,
+      excluded_columns: config.excluded_columns.clone(),
       has_file_columns,
       user_id_columns,
       column_name_to_index,
@@ -140,6 +142,7 @@ impl RecordApiSchema {
       is_table: false,
       record_pk_column: record_pk_column.clone(),
       column_metadata: column_metadata.clone(),
+      excluded_columns: config.excluded_columns.clone(),
       has_file_columns,
       user_id_columns,
       column_name_to_index,
@@ -663,6 +666,11 @@ impl RecordApi {
   #[inline]
   pub fn has_file_columns(&self) -> bool {
     return self.state.schema.has_file_columns;
+  }
+
+  #[inline]
+  pub fn has_excluded_columns(&self) -> bool {
+    return !self.state.schema.excluded_columns.is_empty();
   }
 
   #[inline]
