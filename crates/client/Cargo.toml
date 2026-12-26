@@ -34,7 +34,7 @@ reqwest-websocket = { version = "0.6.0", features = ["json"], optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_repr = "0.1.21"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tracing = "0.1.45"
 url = "2.5.9"
 
@@ -45,7 +45,7 @@ futures-util = { workspace = true }
 libtest-mimic = "0.8.2"
 log = { workspace = true }
 reqwest = { version = "0.13.5", features = ["stream", "multipart", "json"] }
-rustix = { version = "1.1.6", features = ["process"] }
+rustix = { version = "1.1.7", features = ["process"] }
 temp-dir = "0.2.0"
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "process"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "process"] }
 totp-rs = { version = "^6.0.0", default-features = false, features = ["otpauth"] }

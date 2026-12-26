@@ -225,15 +225,15 @@ impl Index<usize> for Row {
   }
 }
 
-#[inline]
-#[allow(unused)]
-fn split_off_smallvec<A>(vec: &mut smallvec::SmallVec<A>, at: usize) -> smallvec::SmallVec<A>
-where
-  A: smallvec::Array,
-  A::Item: Clone,
-{
-  assert!(at <= vec.len(), "`at` out of bounds");
-  let mut tail = smallvec::SmallVec::<A>::with_capacity(vec.len() - at);
-  tail.extend(vec.drain(at..));
-  return tail;
-}
+// #[inline]
+// #[allow(unused)]
+// fn split_off_smallvec<A>(vec: &mut smallvec::SmallVec<A>, at: usize) -> smallvec::SmallVec<A>
+// where
+//   A: smallvec::Array,
+//   A::Item: Clone,
+// {
+//   assert!(at <= vec.len(), "`at` out of bounds");
+//   let mut tail = smallvec::SmallVec::<A>::with_capacity(vec.len() - at);
+//   tail.extend(vec.drain(at..));
+//   return tail;
+// }

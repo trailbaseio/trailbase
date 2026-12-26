@@ -9,7 +9,7 @@ use crate::params::Params;
 pub use crate::sqlite::lock::{ArcLockGuard, LockError, LockGuard};
 
 #[derive(Default)]
-pub(super) struct ConnectionVec(pub(super) smallvec::SmallVec<[rusqlite::Connection; 32]>);
+pub(super) struct ConnectionVec(pub(super) smallvec::SmallVec<rusqlite::Connection, 32>);
 
 // Unsafe `Sync` implementation to allow concurrent read access via RwLock.
 // WARN: We must never access the same connection concurrently even as immutable &Connection, due

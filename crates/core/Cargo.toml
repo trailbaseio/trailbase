@@ -45,7 +45,7 @@ async-trait = "0.1.92"
 axum = { workspace = true }
 axum-extra = { workspace = true }
 axum-tracing-opentelemetry = { version = "0.42.1", optional = true }
-base32 = "0.5.1"
+base32 = "1.0.0"
 base64 = { workspace = true }
 bytes = { workspace = true }
 chrono = { workspace = true }
@@ -69,7 +69,7 @@ hyper-util = "0.1.22"
 indexmap = "2.15.0"
 init-tracing-opentelemetry = { version = "0.44.0", features = ["tracing_subscriber_ext", "metrics"], optional = true }
 itertools = { workspace = true }
-jsonschema = { version = "0.66.1", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
 jsonwebtoken = { workspace = true }
 lazy_static = "1.5.1"
 lettre = { version = "^0.11.26", default-features = false, features = ["tokio1-rustls-tls", "sendmail-transport", "smtp-transport", "builder"] }
@@ -85,7 +85,7 @@ parking_lot = { workspace = true }
 pin-project-lite = "0.2.19"
 prost = { version = "^0.14.6", default-features = false }
 prost-reflect = { version = "^0.16.5", default-features = false, features = ["derive", "text-format"] }
-quick_cache = "0.8.0"
+quick_cache = "1.0.0"
 rand = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
@@ -101,7 +101,7 @@ serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
 sqlformat = "0.5.1"
 sqlite3-parser = { workspace = true }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 totp-rs = { version = "^6.0.0", features = ["gen_secret", "qr", "otpauth"] }

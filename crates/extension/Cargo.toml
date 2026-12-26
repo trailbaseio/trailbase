@@ -16,14 +16,14 @@ arc-swap = { workspace = true }
 argon2 = { workspace = true }
 base64 = { workspace = true }
 bcrypt = "0.19.3"
-jsonschema = { version = "0.66.1", default-features = false }
-maxminddb = "0.34.0"
-quick_cache = { version = "0.8.0", default-features = false }
+jsonschema = { version = "0.67.0", default-features = false }
+maxminddb = "0.34.1"
+quick_cache = { version = "1.0.0", default-features = false }
 regex = { workspace = true }
 # NOTE: rusqlite must not enable "bundled" for the .so built to work.
 rusqlite = { version = "0.44.0", default-features = false, features = ["functions", "cache"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 uuid = { workspace = true }
 validator = { version = "0.21.0", default-features = false }

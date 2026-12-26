@@ -11,5 +11,5 @@ readme = "../../README.md"
 arc-swap = { workspace = true }
 futures-util = { workspace = true }
 parking_lot = { workspace = true }
-pastey = "0.2.3"
+pastey = "0.2.4"
 tokio = { workspace = true }
