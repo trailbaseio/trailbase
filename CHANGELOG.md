@@ -1,3 +1,7 @@
+## v0.38.1
+
+- Update Rust and JavaScript dependencies to address security advisories.
+
 ## v0.38.0
 
 - Strip PII (JWTs and email) from some auth API in logs #318.
