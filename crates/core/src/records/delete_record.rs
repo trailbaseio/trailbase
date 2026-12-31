@@ -44,7 +44,7 @@ pub async fn delete_record_handler(
     .call_writer({
       move |mut conn| -> Result<_, RecordError> {
         query.check_record_level_access(&mut conn, user.as_ref())?;
-        return Ok(query.apply(&mut conn)?);
+        return query.apply(&mut conn);
       }
     })
     .await?;

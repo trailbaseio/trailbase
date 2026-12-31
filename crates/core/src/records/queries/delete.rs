@@ -84,7 +84,10 @@ impl DeleteRecordApiQuery {
   pub fn apply(
     &self,
     conn: &mut impl SyncConnectionTrait,
-  ) -> Result<WriteQueryResult, trailbase_sqlite::Error> {
-    return self.query.apply(conn);
+  ) -> Result<WriteQueryResult, RecordError> {
+    return self.query.apply(conn).map_err(|err| match err {
+      trailbase_sqlite::Error::QueryReturnedNoRows => RecordError::RecordNotFound,
+      err => err.into(),
+    });
   }
 }

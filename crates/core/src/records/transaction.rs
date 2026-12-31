@@ -301,9 +301,7 @@ pub(crate) fn apply_ops(
         WriteQuery::Delete(query) => {
           query.check_record_level_access(conn, user)?;
 
-          let _result = query
-            .apply(conn)
-            .map_err(|err| RecordError::Internal(err.into()))?;
+          let _result = query.apply(conn)?;
 
           Ok(OpResult::Ok {
             id: query.pk_value(),
