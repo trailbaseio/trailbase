@@ -525,6 +525,11 @@ pub(crate) async fn login_mfa_handler(
     PendingAuthTokenClaims::from_pending_auth_token(state.jwt(), &mfa_token)
       .map_err(|_err| AuthError::Unauthorized)?;
 
+  let attempts = MFA_LOGIN_ATTEMPTS.get(&sub).unwrap_or(0);
+  if attempts > MFA_RATE_LIMIT {
+    return Err(AuthError::TooManyRequests);
+  }
+
   // Check credentials.
   let db_user: DbUser = user_by_id(
     &state,
@@ -547,6 +552,9 @@ pub(crate) async fn login_mfa_handler(
     None,
   )?;
   if totp.check_current(&user_totp).is_none() {
+    let attempts = MFA_LOGIN_ATTEMPTS.get(&sub).unwrap_or(0);
+    MFA_LOGIN_ATTEMPTS.insert(sub, attempts + 1);
+
     return Err(AuthError::Unauthorized);
   }
 
@@ -632,3 +640,12 @@ static FAILED_LOGIN_ATTEMPTS: LazyLock<mini_moka::sync::Cache<String, usize>> =
       .max_capacity(1024)
       .build()
   });
+
+const MFA_RATE_LIMIT: usize = 3;
+
+static MFA_LOGIN_ATTEMPTS: LazyLock<mini_moka::sync::Cache<String, usize>> = LazyLock::new(|| {
+  mini_moka::sync::Cache::builder()
+    .time_to_live(std::time::Duration::from_mins(5))
+    .max_capacity(1024)
+    .build()
+});
