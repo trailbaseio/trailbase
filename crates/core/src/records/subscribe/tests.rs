@@ -19,7 +19,7 @@ use crate::records::{RecordApi, RecordError};
 use crate::test_util::*;
 use crate::util::uuid_to_b64;
 
-async fn setup_world_readable() -> AppState {
+async fn setup_world_readable(excluded_columns: &[String], expand: &[String]) -> AppState {
   let state = test_state(None).await.unwrap();
   let conn = state.conn().clone();
 
@@ -28,7 +28,8 @@ async fn setup_world_readable() -> AppState {
       "\
       CREATE TABLE test ( \
         id      INTEGER PRIMARY KEY, \
-        text    TEXT \
+        text    TEXT, \
+        other   TEXT \
       ) STRICT \
       ",
       (),
@@ -50,6 +51,8 @@ async fn setup_world_readable() -> AppState {
         proto::PermissionFlag::Read as i32,
       ]
       .into(),
+      excluded_columns: excluded_columns.to_vec(),
+      expand: expand.to_vec(),
       ..Default::default()
     },
   )
@@ -61,7 +64,7 @@ async fn setup_world_readable() -> AppState {
 
 #[tokio::test]
 async fn subscribe_to_record_test() {
-  let state = setup_world_readable().await;
+  let state = setup_world_readable(&[], &[]).await;
   let conn = state.conn().clone();
 
   let record_id_raw = 0;
@@ -120,6 +123,7 @@ async fn subscribe_to_record_test() {
   let expected = serde_json::json!({
     "id": record_id_raw,
     "text": "bar",
+    "other": serde_json::Value::Null,
   });
   match stream.next().await.unwrap().event {
     TestJsonEventPayload::Update(obj) => {
@@ -200,7 +204,7 @@ pub async fn subscribe_to_records(
 
 #[tokio::test]
 async fn subscribe_sse_disables_proxy_buffering() {
-  let state = setup_world_readable().await;
+  let state = setup_world_readable(&[], &[]).await;
 
   state
     .conn()
@@ -248,7 +252,99 @@ async fn take_test_events(
 
 #[tokio::test]
 async fn subscribe_to_table_test() {
-  let state = setup_world_readable().await;
+  let state = setup_world_readable(&[], &[]).await;
+  let conn = state.conn().clone();
+
+  let manager = state.subscription_manager();
+  let api = state.lookup_record_api("api_name").unwrap();
+
+  {
+    let mut stream = subscribe_to_records(state.clone(), api, "*", None, /* filter= */ None).await;
+
+    assert_eq!(1, manager.num_table_subscriptions());
+    // First event is "connection established".
+    assert!(matches!(
+      stream.next().await.unwrap().event,
+      TestJsonEventPayload::Ping
+    ));
+
+    let record_id_raw = 0;
+    conn
+      .execute(
+        "INSERT INTO test (id, text) VALUES ($1, 'foo')",
+        params!(record_id_raw),
+      )
+      .await
+      .unwrap();
+
+    conn
+      .execute(
+        "UPDATE test SET text = $1 WHERE id = $2",
+        params!("bar", record_id_raw),
+      )
+      .await
+      .unwrap();
+
+    match stream.next().await.unwrap().event {
+      TestJsonEventPayload::Insert(obj) => {
+        let expected = serde_json::json!({
+          "id": record_id_raw,
+          "text": "foo",
+          "other": serde_json::Value::Null,
+        });
+        assert_eq!(Value::Object(obj.clone()), expected);
+      }
+      x => {
+        panic!("Expected insert, got: {x:?}");
+      }
+    };
+
+    let expected = serde_json::json!({
+      "id": record_id_raw,
+      "text": "bar",
+      "other": serde_json::Value::Null,
+    });
+    match stream.next().await.unwrap().event {
+      TestJsonEventPayload::Update(obj) => {
+        assert_eq!(Value::Object(obj.clone()), expected);
+      }
+      x => {
+        panic!("Expected update, got: {x:?}");
+      }
+    };
+
+    conn
+      .execute("DELETE FROM test WHERE id = $1", params!(record_id_raw))
+      .await
+      .unwrap();
+
+    match stream.next().await.unwrap().event {
+      TestJsonEventPayload::Delete(obj) => {
+        assert_eq!(Value::Object(obj.clone()), expected);
+      }
+      x => {
+        panic!("Expected delete, got: {x:?}");
+      }
+    }
+  }
+
+  // Implicitly await for scheduled cleanups to go through.
+  conn.read_query_row("SELECT 1", ()).await.unwrap();
+
+  assert_eq!(0, manager.num_table_subscriptions());
+
+  sleep(Duration::from_millis(10)).await;
+
+  assert_eq!(0, manager.num_connection_entries());
+}
+
+#[tokio::test]
+async fn subscribe_to_table_with_excluded_columns_test() {
+  let state = setup_world_readable(
+    /* excluded_columns= */ &["other".to_string()],
+    /* expanded= */ &[],
+  )
+  .await;
   let conn = state.conn().clone();
 
   let manager = state.subscription_manager();
@@ -334,7 +430,7 @@ async fn subscribe_to_table_test() {
 
 #[tokio::test]
 async fn subscription_lifecycle_test() {
-  let state = setup_world_readable().await;
+  let state = setup_world_readable(&[], &[]).await;
   let conn = state.conn().clone();
 
   let record_id_raw = 0;
@@ -725,7 +821,7 @@ async fn subscription_acl_change_owner() {
 
 #[tokio::test]
 async fn subscription_filter_test() {
-  let state = setup_world_readable().await;
+  let state = setup_world_readable(&[], &[]).await;
   let conn = state.conn().clone();
 
   let manager = state.subscription_manager();
@@ -766,6 +862,7 @@ async fn subscription_filter_test() {
         let expected = serde_json::json!({
           "id": 25,
           "text": "foo",
+          "other": serde_json::Value::Null,
         });
         assert_eq!(Value::Object(obj.clone()), expected);
       }
