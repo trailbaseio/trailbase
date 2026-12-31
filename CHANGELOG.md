@@ -1,3 +1,11 @@
+## v0.39.0
+
+- Build API-specific subscription payloads for APIs with excluded or expanded columns. This changes the schema for APIs with excluded columns and could thus be breaking. Reported by uc.surf and stars 🙏
+- Rate-limit MFA login attempts. Reported by Rein 🙏
+- Fix OAuth linking in Auth UI.
+- Stricter change-email handling to protect against time machines :). Reported by @timelapse1127 🙏
+- Update dependencies. Addresses security advisories.
+
 ## v0.38.1
 
 - Update Rust and JavaScript dependencies to address security advisories.
