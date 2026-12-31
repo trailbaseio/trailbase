@@ -54,10 +54,12 @@ export function LinkOAuthDialog(props: {
         throw Error(`no provider selected`);
       }
 
-      // This will trigger a redirect.
-      await props.client.fetch(`${AUTH_API}/oauth/link`, {
+      // This would trigger a redirect. Make it manual instead and navigate
+      // subsequently to avoid access-control policy violation.
+      const resp = await props.client.fetch(`${AUTH_API}/oauth/link`, {
         method: "POST",
         throwOnError: true,
+        redirect: "manual",
         body: JSON.stringify({
           provider: p[0],
           old_password: oldPassword?.value ?? "",
@@ -65,6 +67,14 @@ export function LinkOAuthDialog(props: {
           err_redirect_uri: null,
         } satisfies LinkOAuthRequest),
       });
+
+      const authorizeUrl = resp.headers.get("location");
+      if (resp.status !== 303 || !authorizeUrl) {
+        throw Error("missing OAuth authorize redirect");
+      }
+
+      const targetUrl = new URL(authorizeUrl);
+      window.location.assign(targetUrl.href);
     } catch (err) {
       showToast({
         title: "Error linking OAuth",
