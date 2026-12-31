@@ -14,10 +14,10 @@
     "types": "make --always-make types"
   },
   "dependencies": {
-    "@iconify-json/tabler": "^1.2.54",
+    "@iconify-json/tabler": "^1.2.55",
     "@nanostores/persistent": "^1.3.5",
     "@nanostores/solid": "^1.1.1",
-    "astro": "^7.5.3",
+    "astro": "^7.5.5",
     "astro-icon": "^1.2.0",
     "nanostores": "^1.5.5",
     "solid-icons": "^1.2.0",
@@ -40,6 +40,6 @@
     "quicktype": "^23.3.25",
     "sharp": "^0.35.6",
     "tailwindcss": "^4.3.5",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.79.0"
   }
 }

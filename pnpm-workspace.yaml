@@ -32,10 +32,7 @@ overrides:
   form-data@>=4.0.0 <4.0.6: ^4.0.6
 audit:
   ignore: [
-    "GHSA-4x64-245j-54h4", # css-what: static website.
-    "GHSA-2xp8-p559-r942", # css-what: static website.
-    "GHSA-9j36-46c5-8qff", # css-what: static website.
-    "GHSA-wp8c-jm64-5g84", # parse5: static website.
-    "GHSA-42h4-gpjh-8xhf", # domutils: static website.
-    "GHSA-67qx-9g9r-35qr", # domutils: static website.
+    "GHSA-wp8c-jm64-5g84", # auth-ui => astro
+    "GHSA-42h4-gpjh-8xhf", # auth-ui => astro
+    "GHSA-67qx-9g9r-35qr", # auth-ui => astro
   ]

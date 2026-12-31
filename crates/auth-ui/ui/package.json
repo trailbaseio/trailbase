@@ -18,8 +18,7 @@
     "@kobalte/core": "^0.13.15",
     "@nanostores/persistent": "^1.3.5",
     "@nanostores/solid": "^1.1.1",
-    "astro": "^7.5.3",
-    "astro-icon": "^1.2.0",
+    "astro": "^7.5.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "nanostores": "^1.5.5",
@@ -31,10 +30,11 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@iconify-json/tabler": "^1.2.54",
+    "@iconify-json/tabler": "^1.2.55",
     "@kobalte/tailwindcss": "^0.9.0",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.5",
+    "astro-icon": "^1.2.0",
     "eslint": "^10.17.0",
     "eslint-plugin-astro": "^3.2.3",
     "eslint-plugin-better-tailwindcss": "^4.12.0",
@@ -48,6 +48,6 @@
     "trailbase-bindings": "file:../../assets/js/bindings",
     "tw-animate-css": "^1.5.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.79.0"
   }
 }

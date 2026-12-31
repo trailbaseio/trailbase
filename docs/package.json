@@ -17,8 +17,8 @@
     "@astrojs/rss": "^4.0.20",
     "@astrojs/starlight": "^0.42.11",
     "@astrojs/starlight-tailwind": "^5.0.0",
-    "@iconify-json/tabler": "^1.2.54",
-    "astro": "^7.5.3",
+    "@iconify-json/tabler": "^1.2.55",
+    "astro": "^7.5.5",
     "astro-icon": "^1.2.0",
     "chart.js": "^4.6.4",
     "chartjs-chart-error-bars": "^4.4.5",
@@ -27,7 +27,7 @@
     "sharp": "^0.35.6",
     "solid-js": "^1.9.21",
     "starlight-links-validator": "^0.27.2",
-    "starlight-openapi": "^0.27.3",
+    "starlight-openapi": "^0.27.4",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.5"
   },
@@ -46,6 +46,6 @@
     "prettier-plugin-astro": "^1.1.2",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.77.0"
+    "typescript-eslint": "^8.79.0"
   }
 }
