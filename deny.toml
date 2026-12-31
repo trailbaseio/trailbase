@@ -2,6 +2,7 @@
 unmaintained = "workspace"
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained" },
+  { id = "RUSTSEC-2026-0733", reason = "eventsource-stream: trusted event stream" },
 ]
 
 [sources]
