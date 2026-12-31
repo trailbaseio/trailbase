@@ -1,8 +1,9 @@
+use axum::Json;
 use axum::extract::{Query, State};
-use axum::response::Redirect;
+use axum::response::{IntoResponse, Redirect, Response};
 use chrono::Duration;
 use oauth2::{CsrfToken, PkceCodeChallenge, Scope};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_cookies::Cookies;
 use ts_rs::TS;
 use utoipa::{IntoParams, ToSchema};
@@ -39,6 +40,13 @@ pub struct LinkOAuthRequest {
   pub params: LinkOAuthParams,
 }
 
+#[derive(Debug, Serialize, Deserialize, ToSchema, TS)]
+#[ts(export)]
+pub struct LinkOAuthResponse {
+  /// External OAuth provider authorization URL to navigate the browser to.
+  pub authorize_url: String,
+}
+
 /// Link an OAuth account to an existing "password" account.
 #[utoipa::path(
   post,
@@ -47,8 +55,8 @@ pub struct LinkOAuthRequest {
   params(LinkOAuthParams),
   request_body = LinkOAuthRequest,
   responses(
-    (status = 200, description = "Success, when redirect_uri not present."),
-    (status = 303, description = "Success, when redirect_uri present."),
+    (status = 200, description = "Success for JSON requests: returns external provider authorization URL.", body = LinkOAuthResponse),
+    (status = 303, description = "Success for form requests: redirects to external provider authorization URL."),
   )
 )]
 pub async fn link_oauth_handler(
@@ -57,7 +65,7 @@ pub async fn link_oauth_handler(
   user: User,
   cookies: Cookies,
   either_request: Either<LinkOAuthRequest>,
-) -> Result<Redirect, AuthError> {
+) -> Result<Response, AuthError> {
   if state.demo_mode() {
     return Err(AuthError::BadRequest("Disallowed in demo"));
   }
@@ -112,10 +120,7 @@ pub async fn link_oauth_handler(
   if let Err(_err) = check_user_password(&db_user, request.old_password).await {
     const MSG: &str = "invalid `old_password`";
     return if !json && let Some(redirect_uri) = err_redirect_uri.or(redirect_uri) {
-      Ok(Redirect::to(&format!(
-        "{redirect_uri}?alert={msg}",
-        msg = urlencode(MSG)
-      )))
+      Ok(Redirect::to(&format!("{redirect_uri}?alert={msg}", msg = urlencode(MSG))).into_response())
     } else {
       Err(AuthError::BadRequest(MSG))
     };
@@ -168,7 +173,16 @@ pub async fn link_oauth_handler(
     SameSite::None,
   ));
 
-  return Ok(Redirect::to(authorize_url.as_str()));
+  return if json {
+    Ok(
+      Json(LinkOAuthResponse {
+        authorize_url: authorize_url.into(),
+      })
+      .into_response(),
+    )
+  } else {
+    Ok(Redirect::to(authorize_url.as_str()).into_response())
+  };
 }
 
 const STATE_TTL: Duration = Duration::minutes(5);

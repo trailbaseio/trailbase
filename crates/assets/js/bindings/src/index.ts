@@ -44,6 +44,7 @@ export * from './InsertRowRequest';
 export * from './Job';
 export * from './JsonSchema';
 export * from './LinkOAuthRequest';
+export * from './LinkOAuthResponse';
 export * from './ListBackupsResponse';
 export * from './ListJobsResponse';
 export * from './ListJsonSchemasResponse';

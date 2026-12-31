@@ -16,7 +16,9 @@ use crate::auth::api::token::{
   AuthCodeToTokenRequest, TokenResponse as TokenHandlerResponse, auth_code_to_token_handler,
 };
 use crate::auth::login_params::{LoginInputParams, ResponseType};
-use crate::auth::oauth::link::{LinkOAuthParams, LinkOAuthRequest, link_oauth_handler};
+use crate::auth::oauth::link::{
+  LinkOAuthParams, LinkOAuthRequest, LinkOAuthResponse, link_oauth_handler,
+};
 use crate::auth::oauth::providers::test::{TestOAuthProvider, TestUser};
 use crate::auth::oauth::state::OAuthStateClaims;
 use crate::auth::oauth::unlink::{
@@ -759,7 +761,7 @@ async fn test_oauth_link_unlink() {
   .await;
 
   let cookies = Cookies::default();
-  let external_redirect = link_oauth_handler(
+  let link_response = link_oauth_handler(
     State(state.clone()),
     Query(LinkOAuthParams {
       redirect_uri: Some(redirect_uri.clone()),
@@ -776,16 +778,21 @@ async fn test_oauth_link_unlink() {
   .await
   .unwrap();
 
-  // Extract ephemeral OAuth cookie state set by TB in login handler.
+  // Extract ephemeral OAuth cookie state set by TB in link handler.
   let oauth_state: OAuthStateClaims = state
     .jwt()
     .decode(cookies.get(COOKIE_OAUTH_STATE).unwrap().value())
     .unwrap();
 
-  // Call the fake server's auth endpoint.
-  let (redirect_uri_external_login, referrer_policy) = get_redirect_location(external_redirect);
-  assert_eq!(None, referrer_policy);
-  let redirect_uri_external_login = redirect_uri_external_login.unwrap();
+  // JSON link request returns 200 OK with `{ authorize_url }` (never a 303 redirect).
+  assert_eq!(link_response.status(), axum::http::StatusCode::OK);
+  assert!(link_response.headers().get("location").is_none());
+  let body = axum::body::to_bytes(link_response.into_body(), usize::MAX)
+    .await
+    .unwrap();
+  let LinkOAuthResponse {
+    authorize_url: redirect_uri_external_login,
+  } = serde_json::from_slice(&body).unwrap();
   // NOTE: The dummy implementation just pipes the input query params through. We could do the
   // following assertions equally on `redirect_uri_external_login`
   let redirect_uri_external_login_url = url::Url::parse(&redirect_uri_external_login).unwrap();
@@ -905,6 +912,155 @@ async fn test_oauth_link_unlink() {
 
   assert!(db_user_unlinked.password_hash.is_some());
   assert_eq!(0, db_user_unlinked.provider_id);
+}
+
+#[tokio::test]
+async fn test_oauth_link_json_vs_form_via_http_router() {
+  use crate::test_util::{TestUserAndLogin, UserIdentifier, create_and_login_user_for_test};
+
+  let site_url = "https://bar.org";
+  let email = "alice@test.org";
+  let password = "secret!1!!";
+
+  let oauth_server = setup_fake_oauth_server();
+  let state = test_state(Some(TestStateOptions {
+    config: Some({
+      let mut config = crate::auth::auth_test::build_test_config_with_trivial_tokens();
+      config.server.site_url = Some(site_url.to_string());
+      config.auth.oauth_providers = [(
+        TestOAuthProvider::NAME.to_string(),
+        proto::OAuthProviderConfig {
+          client_id: Some("test_client_id".to_string()),
+          client_secret: Some("test_client_secret".to_string()),
+          provider_id: Some(proto::OAuthProviderId::Test as i32),
+          auth_url: Some(oauth_server.server_url(AUTH_PATH).unwrap().to_string()),
+          token_url: Some(oauth_server.server_url(TOKEN_PATH).unwrap().to_string()),
+          user_api_url: Some(oauth_server.server_url(USER_INFO_PATH).unwrap().to_string()),
+          ..Default::default()
+        },
+      )]
+      .into();
+      config
+    }),
+    ..Default::default()
+  }))
+  .await
+  .unwrap();
+
+  let TestUserAndLogin { login: tokens, .. } =
+    create_and_login_user_for_test(&state, UserIdentifier::Email(email.to_string()), password)
+      .await
+      .unwrap();
+
+  let router: Router = Router::from(crate::auth::oauth::oauth_router())
+    .layer(Extension(HasRoot(false)))
+    .layer(CookieManagerLayer::new())
+    .with_state(state.clone());
+  let server = TestServer::new(router);
+
+  let auth_header = format!("Bearer {}", tokens.auth_token);
+
+  // 1. JSON request must return 200 OK with `{ authorize_url }` (never 303 redirect, which breaks
+  // browser fetch due to cross-origin CORS on the OAuth provider) and set the OAuth state cookie.
+  let json_resp = server
+    .post("/oauth/link")
+    .add_header("authorization", &auth_header)
+    .add_header("csrf-token", &tokens.csrf_token)
+    .json(&serde_json::json!({
+      "provider": TestOAuthProvider::NAME,
+      "old_password": password,
+      "redirect_uri": null,
+      "err_redirect_uri": null,
+    }))
+    .await;
+  json_resp.assert_status(axum::http::StatusCode::OK);
+  assert!(json_resp.headers().get("location").is_none());
+  assert!(json_resp.headers().get_all("set-cookie").iter().any(|h| {
+    h.to_str()
+      .unwrap_or("")
+      .starts_with(&format!("{COOKIE_OAUTH_STATE}="))
+  }));
+  let LinkOAuthResponse { authorize_url } = json_resp.json();
+  assert!(authorize_url.starts_with(oauth_server.server_url(AUTH_PATH).unwrap().as_str()));
+
+  // 2. Form request must still return 303 See Other with Location pointing to the OAuth provider.
+  let form_resp = server
+    .post("/oauth/link")
+    .add_header("authorization", &auth_header)
+    .add_header("csrf-token", &tokens.csrf_token)
+    .form(&[
+      ("provider", TestOAuthProvider::NAME),
+      ("old_password", password),
+    ])
+    .await;
+  form_resp.assert_status(axum::http::StatusCode::SEE_OTHER);
+  let form_location = form_resp
+    .headers()
+    .get("location")
+    .unwrap()
+    .to_str()
+    .unwrap();
+  assert!(form_location.starts_with(oauth_server.server_url(AUTH_PATH).unwrap().as_str()));
+  assert!(form_resp.headers().get_all("set-cookie").iter().any(|h| {
+    h.to_str()
+      .unwrap_or("")
+      .starts_with(&format!("{COOKIE_OAUTH_STATE}="))
+  }));
+
+  // 3. Wrong password: JSON returns 400 Bad Request, Form with err_redirect_uri returns 303.
+  let bad_pw_json = server
+    .post("/oauth/link")
+    .add_header("authorization", &auth_header)
+    .add_header("csrf-token", &tokens.csrf_token)
+    .json(&serde_json::json!({
+      "provider": TestOAuthProvider::NAME,
+      "old_password": "wrong-password",
+    }))
+    .await;
+  bad_pw_json.assert_status(axum::http::StatusCode::BAD_REQUEST);
+
+  let bad_pw_form = server
+    .post("/oauth/link")
+    .add_header("authorization", &auth_header)
+    .add_header("csrf-token", &tokens.csrf_token)
+    .form(&[
+      ("provider", TestOAuthProvider::NAME),
+      ("old_password", "wrong-password"),
+      ("err_redirect_uri", "/_/auth/profile"),
+    ])
+    .await;
+  bad_pw_form.assert_status(axum::http::StatusCode::SEE_OTHER);
+  assert!(
+    bad_pw_form
+      .headers()
+      .get("location")
+      .unwrap()
+      .to_str()
+      .unwrap()
+      .starts_with("/_/auth/profile?alert=")
+  );
+
+  // 4. Unauthenticated request returns 401 Unauthorized.
+  let unauth_resp = server
+    .post("/oauth/link")
+    .json(&serde_json::json!({
+      "provider": TestOAuthProvider::NAME,
+      "old_password": password,
+    }))
+    .await;
+  unauth_resp.assert_status(axum::http::StatusCode::UNAUTHORIZED);
+
+  // 5. Invalid provider returns 405 Method Not Allowed (AuthError::OAuthProviderNotFound).
+  let bad_provider_resp = server
+    .post("/oauth/link")
+    .add_header("authorization", &auth_header)
+    .add_header("csrf-token", &tokens.csrf_token)
+    .json(&serde_json::json!({
+      "provider": "nonexistent",
+      "old_password": password,
+    }))
+    .await;
+  bad_provider_resp.assert_status(axum::http::StatusCode::METHOD_NOT_ALLOWED);
 }
 
 fn get_redirect_location<T: IntoResponse>(response: T) -> (Option<String>, Option<String>) {

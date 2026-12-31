@@ -1,7 +1,7 @@
 import { createSignal, createEffect, on } from "solid-js";
 import type { Signal } from "solid-js";
 import type { Client } from "trailbase";
-import type { LinkOAuthRequest } from "trailbase-bindings";
+import type { LinkOAuthRequest, LinkOAuthResponse } from "trailbase-bindings";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -47,15 +47,16 @@ export function LinkOAuthDialog(props: {
 
   let oldPassword: HTMLInputElement | undefined;
 
-  async function onSubmit(_ev: SubmitEvent) {
+  async function onSubmit(ev: SubmitEvent) {
+    ev.preventDefault();
+
     try {
       const p = provider();
       if (!p) {
         throw Error(`no provider selected`);
       }
 
-      // This will trigger a redirect.
-      await props.client.fetch(`${AUTH_API}/oauth/link`, {
+      const resp = await props.client.fetch(`${AUTH_API}/oauth/link`, {
         method: "POST",
         throwOnError: true,
         body: JSON.stringify({
@@ -65,6 +66,18 @@ export function LinkOAuthDialog(props: {
           err_redirect_uri: null,
         } satisfies LinkOAuthRequest),
       });
+
+      const { authorize_url } = (await resp.json()) as LinkOAuthResponse;
+      if (!authorize_url) {
+        throw Error("missing OAuth authorize URL");
+      }
+
+      const targetUrl = new URL(authorize_url);
+      if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") {
+        throw Error(`unexpected redirect URL protocol: ${targetUrl.protocol}`);
+      }
+
+      window.location.assign(targetUrl.href);
     } catch (err) {
       showToast({
         title: "Error linking OAuth",
