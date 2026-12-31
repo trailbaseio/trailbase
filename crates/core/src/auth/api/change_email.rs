@@ -15,7 +15,7 @@ use crate::auth::{AuthError, HasRoot, User};
 use crate::constants::USER_TABLE;
 use crate::email::Email;
 use crate::extract::Either;
-use crate::util::urlencode;
+use crate::util::{b64_to_uuid, urlencode};
 
 #[derive(Debug, Default, Deserialize, IntoParams, ToSchema, TS)]
 pub struct ChangeEmailParams {
@@ -248,21 +248,26 @@ pub async fn change_email_confirm_handler(
   let redirect_uri = validate_redirect(&state, query.redirect_uri)?;
   let claims = EmailChangeTokenClaims::decode(state.jwt(), &query.claims)
     .map_err(|_err| AuthError::BadRequest("Invalid token"))?;
+  let user_id = b64_to_uuid(&claims.sub).map_err(|_err| AuthError::BadRequest("Invalid token"))?;
 
-  const QUERY: &str = formatcp!(
+  const CHANGE_EMAIL_QUERY: &str = formatcp!(
     "\
       UPDATE \"{USER_TABLE}\" \
       SET \
         email = $1, \
         unverified_email = NULL \
       WHERE \
-        email = $2 \
+        email = $2 AND \
+        id = $3 \
     "
   );
 
   let rows_affected = state
     .user_conn()
-    .execute(QUERY, params!(claims.new_email, claims.old_email))
+    .execute(
+      CHANGE_EMAIL_QUERY,
+      params!(claims.new_email, claims.old_email, user_id.into_bytes()),
+    )
     .await?;
 
   return match rows_affected {
