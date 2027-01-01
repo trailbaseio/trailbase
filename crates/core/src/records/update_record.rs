@@ -127,6 +127,7 @@ mod tests {
   use crate::records::create_record::{
     CreateRecordQuery, CreateRecordResponse, create_record_handler,
   };
+  use crate::records::delete_record::delete_record_handler;
   use crate::records::test_utils::*;
   use crate::records::*;
   use crate::util::{b64_to_id, id_to_b64, uuid_to_b64};
@@ -162,6 +163,7 @@ mod tests {
           PermissionFlag::Create as i32,
           PermissionFlag::Read as i32,
           PermissionFlag::Update as i32,
+          PermissionFlag::Delete as i32,
         ]
         .into(),
         ..Default::default()
@@ -228,9 +230,32 @@ mod tests {
 
     assert!(
       matches!(response.as_ref().err().unwrap(), RecordError::BadRequest(_)),
-      "{:?}",
-      response.err()
+      "{response:?}",
+    );
+
+    // Test that updating or deleting a missing record leads to not found.
+    let response = update_record_handler(
+      State(state.clone()),
+      Path(("update_api".to_string(), "2".to_string())),
+      None,
+      Either::Json(json_row_from_value(json!({"int": 4})).unwrap().into()),
     )
+    .await;
+    assert!(
+      matches!(response, Err(RecordError::RecordNotFound)),
+      "{response:?}"
+    );
+
+    let response = delete_record_handler(
+      State(state.clone()),
+      Path(("update_api".to_string(), "2".to_string())),
+      None,
+    )
+    .await;
+    assert!(
+      matches!(response, Err(RecordError::RecordNotFound)),
+      "{response:?}"
+    );
   }
 
   #[tokio::test]

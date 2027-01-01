@@ -28,13 +28,7 @@ impl From<trailbase_sqlite::Error> for RecordError {
   fn from(err: trailbase_sqlite::Error) -> Self {
     return match err {
       trailbase_sqlite::Error::Rusqlite(err) => match err {
-        rusqlite::Error::QueryReturnedNoRows => {
-          #[cfg(debug_assertions)]
-          log::info!("SQLite returned empty rows error");
-
-          Self::RecordNotFound
-        }
-
+        rusqlite::Error::QueryReturnedNoRows => Self::RecordNotFound,
         rusqlite::Error::SqliteFailure(err, _msg) => {
           match err.extended_code.get() {
             // List of error codes: https://www.sqlite.org/rescode.html
@@ -67,6 +61,7 @@ impl From<trailbase_sqlite::Error> for RecordError {
         }
         _ => Self::Internal(err.into()),
       },
+      trailbase_sqlite::Error::QueryReturnedNoRows => Self::RecordNotFound,
       trailbase_sqlite::Error::FromSql(err) => err.into(),
       err => Self::Internal(err.into()),
     };
