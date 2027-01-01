@@ -15,8 +15,8 @@ use crate::auth::AuthError;
 use crate::auth::jwt::PasswordResetTokenClaims;
 use crate::auth::password::{hash_password, validate_password_policy};
 use crate::auth::util::{
-  user_by_email, user_by_username, validate_and_normalize_email_address,
-  validate_and_normalize_username, validate_redirect,
+  delete_all_sessions_for_user, user_by_email, user_by_username,
+  validate_and_normalize_email_address, validate_and_normalize_username, validate_redirect,
 };
 use crate::constants::USER_TABLE;
 use crate::email::Email;
@@ -193,37 +193,37 @@ pub async fn reset_password_update_handler(
   const UPDATE_PASSWORD_QUERY: &str = formatcp!(
     "\
       UPDATE \"{USER_TABLE}\" \
-      SET password_hash = $1 \
-      WHERE email = $2 \
+        SET password_hash = $1 \
+        WHERE email = $2 \
+        RETURNING id
     "
   );
 
-  let rows_affected = state
+  let Some(user_id): Option<[u8; 16]> = state
     .user_conn()
-    .execute(
+    .write_query_row_get(
       UPDATE_PASSWORD_QUERY,
       params!(hashed_password, password_reset_claims.sub),
+      0,
     )
-    .await?;
+    .await?
+  else {
+    return Err(AuthError::Unauthorized);
+  };
 
-  return match rows_affected {
-    0 => Err(AuthError::Unauthorized),
-    1 => {
-      if let Some(redirect) = redirect_uri {
-        Ok(
-          Redirect::to(&format!(
-            "{redirect}?alert={msg}",
-            msg = urlencode("Password reset")
-          ))
-          .into_response(),
-        )
-      } else {
-        Ok((StatusCode::OK, "Password reset").into_response())
-      }
-    }
-    _ => {
-      panic!("multiple users with same verification code.");
-    }
+  // Log out existing sessions (in line with change_password's default).
+  delete_all_sessions_for_user(state.session_conn(), uuid::Uuid::from_bytes(user_id)).await?;
+
+  return if let Some(redirect) = redirect_uri {
+    Ok(
+      Redirect::to(&format!(
+        "{redirect}?alert={msg}",
+        msg = urlencode("Password reset")
+      ))
+      .into_response(),
+    )
+  } else {
+    Ok((StatusCode::OK, "Password reset").into_response())
   };
 }
 
