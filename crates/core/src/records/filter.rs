@@ -85,8 +85,10 @@ pub(crate) fn qs_filter_to_record_filter(
     trailbase_qs::ValueOrComposite::Value(col_op_value) => {
       let meta = column_metadata
         .iter()
-        .find(|meta| meta.column.name == col_op_value.column)
-        .ok_or_else(|| RecordError::BadRequest("Invalid query"))?;
+        .find(|meta| {
+          !col_op_value.column.starts_with("_") && meta.column.name == col_op_value.column
+        })
+        .ok_or_else(|| RecordError::BadRequest("invalid filter query"))?;
 
       Ok(ValueOrComposite::Value(ColumnOpValue {
         column: col_op_value.column,
