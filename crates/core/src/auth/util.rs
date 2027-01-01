@@ -268,6 +268,29 @@ pub async fn get_user_by_email(
   return db_user.ok_or_else(|| AuthError::NotFound);
 }
 
+pub async fn get_unverified_user_by_email(
+  user_conn: &trailbase_sqlite::Connection,
+  unverified_email: &str,
+) -> Result<DbUser, AuthError> {
+  const QUERY: &str = formatcp!(
+    r#"SELECT {columns} FROM "{USER_TABLE}" WHERE unverified_email = $1"#,
+    columns = DbUser::COLUMNS
+  );
+
+  let db_user = user_conn
+    .read_query_row(QUERY, params!(unverified_email.to_string()))
+    .await
+    .map_err(|err| {
+      debug_assert!(false, "GET USER BY EMAIL query failed: {err}");
+
+      return AuthError::NotFound;
+    })?
+    .map(DbUser::from_row)
+    .transpose()?;
+
+  return db_user.ok_or_else(|| AuthError::NotFound);
+}
+
 pub async fn user_by_username(state: &AppState, username: &str) -> Result<DbUser, AuthError> {
   return get_user_by_username(state.user_conn(), username).await;
 }

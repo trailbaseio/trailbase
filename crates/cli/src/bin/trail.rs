@@ -304,21 +304,24 @@ async fn async_main(
           )
           .await?;
         }
-        Some(UserSubCommands::Add { email, password }) => {
-          api::cli::add_user(state.user_conn(), &email, &password).await?;
+        Some(UserSubCommands::Add {
+          email,
+          password,
+          verified,
+        }) => {
+          api::cli::add_user(state.user_conn(), &email, &password, verified).await?;
 
           eprintln!("Added user '{email}'");
+        }
+        Some(UserSubCommands::Verify { email, verified }) => {
+          let id = api::cli::set_verified(state.user_conn(), &email, verified).await?;
+
+          eprintln!("Set verified={verified} for '{id}'");
         }
         Some(UserSubCommands::Delete { user }) => {
           api::cli::delete_user(state.user_conn(), UserReference::parse(&user)?).await?;
 
           eprintln!("Deleted user '{user}'");
-        }
-        Some(UserSubCommands::Verify { user, verified }) => {
-          let id = api::cli::set_verified(state.user_conn(), UserReference::parse(user)?, verified)
-            .await?;
-
-          eprintln!("Set verified={verified} for '{id}'");
         }
         Some(UserSubCommands::AddToTenant { user, tenant }) => {
           let user = UserReference::parse(user)?;

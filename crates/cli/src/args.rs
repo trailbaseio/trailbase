@@ -306,19 +306,22 @@ pub enum UserSubCommands {
     email: String,
     /// Password - not checked against policies.
     password: String,
+    /// User's verification state to set.
+    #[arg(long, default_value = "true")]
+    verified: bool,
+  },
+  /// Change a user's verification state.
+  Verify {
+    /// Email address of the new user.
+    email: String,
+    /// User's verification state to set.
+    #[arg(long, default_value = "true")]
+    verified: bool,
   },
   /// Delete a user.
   Delete {
     /// User in question, either email, username or UUID.
     user: String,
-  },
-  /// Change a user's verification state.
-  Verify {
-    /// User in question, either email, username or UUID.
-    user: String,
-    /// User's verification state to set.
-    #[arg(long, default_value = "true")]
-    verified: bool,
   },
   /// Add user to tenant.
   AddToTenant {

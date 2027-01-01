@@ -13,11 +13,12 @@ use crate::auth::tenant::DbTenant;
 use crate::auth::tokens::{FreshTokens, mint_new_tokens};
 use crate::auth::user::DbUser;
 use crate::auth::util::{
-  get_user_by_email, get_user_by_id, get_user_by_username, validate_and_normalize_email_address,
-  validate_and_normalize_username,
+  get_unverified_user_by_email, get_user_by_email, get_user_by_id, get_user_by_username,
+  validate_and_normalize_email_address, validate_and_normalize_username,
 };
 use crate::constants::{TENANT_MEMBER_TABLE, TENANT_TABLE, USER_TABLE};
 
+#[derive(Clone)]
 pub enum UserReference {
   Email(String),
   Username(String),
@@ -116,27 +117,39 @@ pub async fn add_user(
   user_conn: &trailbase_sqlite::Connection,
   email: &str,
   password: &str,
+  verified: bool,
 ) -> Result<Uuid, AuthError> {
-  const ADD_USER_QUERY: &str = formatcp!(
-    r#"INSERT INTO "{USER_TABLE}" (email, password_hash, verified) VALUES ($1, $2, $3) RETURNING {columns}"#,
-    columns = DbUser::COLUMNS
-  );
-
   let normalized_email = validate_and_normalize_email_address(email)?;
   if password.is_empty() {
     return Err(AuthError::BadRequest("Password must not be empty"));
   }
   let hashed_password = hash_password(password.to_string()).await?;
 
-  let user = DbUser::from_row(
-    user_conn
-      .write_query_row(
-        ADD_USER_QUERY,
-        params!(normalized_email, hashed_password, true),
-      )
-      .await?
-      .ok_or(AuthError::NotFound)?,
-  )?;
+  let user = if verified {
+    const ADD_USER_QUERY: &str = formatcp!(
+      r#"INSERT INTO "{USER_TABLE}" (email, password_hash) VALUES ($1, $2) RETURNING {columns}"#,
+      columns = DbUser::COLUMNS
+    );
+
+    DbUser::from_row(
+      user_conn
+        .write_query_row(ADD_USER_QUERY, params!(normalized_email, hashed_password))
+        .await?
+        .ok_or(AuthError::NotFound)?,
+    )?
+  } else {
+    const ADD_USER_QUERY: &str = formatcp!(
+      r#"INSERT INTO "{USER_TABLE}" (unverified_email, password_hash) VALUES ($1, $2) RETURNING {columns}"#,
+      columns = DbUser::COLUMNS
+    );
+
+    DbUser::from_row(
+      user_conn
+        .write_query_row(ADD_USER_QUERY, params!(normalized_email, hashed_password))
+        .await?
+        .ok_or(AuthError::NotFound)?,
+    )?
+  };
 
   return Ok(user.uuid());
 }
@@ -159,19 +172,46 @@ pub async fn delete_user(
 
 pub async fn set_verified(
   user_conn: &trailbase_sqlite::Connection,
-  user: UserReference,
+  email: &str,
   verified: bool,
 ) -> Result<Uuid, AuthError> {
-  let db_user = user.lookup_user(user_conn).await?;
+  let normalized_email = validate_and_normalize_email_address(email)?;
 
-  const SET_VERIFIED_QUERY: &str =
-    formatcp!(r#"UPDATE "{USER_TABLE}" SET verified = $1 WHERE id = $2 RETURNING id"#);
+  return if verified {
+    let db_user = get_unverified_user_by_email(user_conn, &normalized_email).await?;
 
-  return user_conn
-    .write_query_row_get(SET_VERIFIED_QUERY, params!(verified, db_user.id), 0)
-    .await?
-    .map(Uuid::from_bytes)
-    .ok_or(AuthError::NotFound);
+    let Some(unverified_email) = db_user.unverified_email else {
+      return Err(AuthError::Precondition("User not unverified"));
+    };
+
+    const SET_VERIFIED_QUERY: &str = formatcp!(
+      r#"UPDATE "{USER_TABLE}" SET email = $1, unverified_email = NULL WHERE id = $2 RETURNING id"#
+    );
+
+    user_conn
+      .write_query_row_get(SET_VERIFIED_QUERY, params!(unverified_email, db_user.id), 0)
+      .await?
+      .map(Uuid::from_bytes)
+      .ok_or(AuthError::NotFound)
+  } else {
+    let db_user = get_user_by_email(user_conn, &normalized_email).await?;
+
+    let Some(email) = db_user.email else {
+      return Err(AuthError::Precondition(
+        "User does not have verified email address",
+      ));
+    };
+
+    const SET_UNVERIFIED_QUERY: &str = formatcp!(
+      r#"UPDATE "{USER_TABLE}" SET email = NULL, unverified_email = $1 WHERE id = $2 RETURNING id"#
+    );
+
+    user_conn
+      .write_query_row_get(SET_UNVERIFIED_QUERY, params!(email, db_user.id), 0)
+      .await?
+      .map(Uuid::from_bytes)
+      .ok_or(AuthError::NotFound)
+  };
 }
 
 pub async fn invalidate_sessions(
@@ -277,17 +317,30 @@ pub async fn import_users(
     let _ = validate_and_normalize_email_address(&user.email)?;
   }
 
+  // FIXME
   user_conn
     .transaction(|mut tx| -> Result<(), trailbase_sqlite::Error> {
       const IMPORT_USER_QUERY: &str = formatcp!(
-        r#"INSERT INTO "{USER_TABLE}" (email, password_hash, verified) VALUES ($1, $2, $3)"#
+        r#"INSERT INTO "{USER_TABLE}" (email, unverified_email, password_hash) VALUES ($1, $2, $3)"#
       );
 
       for user in users {
         let email = user.email;
         tx.execute(
           IMPORT_USER_QUERY,
-          params!(email.clone(), user.password_hash, user.verified),
+          params!(
+            if user.verified {
+              trailbase_sqlite::Value::Text(email.clone())
+            } else {
+              trailbase_sqlite::Value::Null
+            },
+            if user.verified {
+              trailbase_sqlite::Value::Null
+            } else {
+              trailbase_sqlite::Value::Text(email.clone())
+            },
+            user.password_hash,
+          ),
         )
         .map_err(|err| {
           trailbase_sqlite::Error::Other(format!("Failed to insert '{email}':{err}").into())
@@ -391,9 +444,10 @@ pub async fn remove_user_from_tenant(
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-
   use base64::prelude::*;
+
+  use super::*;
+  use crate::app_state::test_state;
 
   #[test]
   fn test_parse_user_reference() {
@@ -417,5 +471,39 @@ mod tests {
     else {
       panic!("expected uuid");
     };
+  }
+
+  #[tokio::test]
+  async fn test_cli_commands() {
+    let state = test_state(None).await.unwrap();
+    const EMAIL: &str = "test@test.org";
+    const PASSWORD: &str = "Sectet1!11";
+
+    add_user(state.user_conn(), EMAIL, PASSWORD, true)
+      .await
+      .unwrap();
+
+    set_verified(state.user_conn(), EMAIL, false).await.unwrap();
+    set_verified(state.user_conn(), "TEST@test.org", true)
+      .await
+      .unwrap();
+
+    import_users(
+      state.user_conn(),
+      vec![
+        ImportUser {
+          email: "other1@test.org".into(),
+          password_hash: trailbase_extension::password::hash_password(PASSWORD).unwrap(),
+          verified: true,
+        },
+        ImportUser {
+          email: "other2@test.org".into(),
+          password_hash: trailbase_extension::password::hash_password(PASSWORD).unwrap(),
+          verified: false,
+        },
+      ],
+    )
+    .await
+    .unwrap();
   }
 }
