@@ -1,3 +1,12 @@
+## v0.39.1
+
+- Fix column indexes for APIs with excluded columns. Reported by @lalss-dev 🙏
+- Ignore filters on hidden columns during listing. Reported by @lalss-dev 🙏
+- Fix error code to be 404 for RecordAPI update/delete on missing records. #323
+- Fix CLI user sub-commands: add, verify, import. Stale after prior schema changes. #327
+- Log out sessions on successful password reset in line with change-password's default behavior. Suggested by @lalss-dev 🙏
+- Update dependencies.
+
 ## v0.39.0
 
 - Build API-specific subscription payloads for APIs with excluded or expanded columns. This changes the schema for APIs with excluded columns and could thus be breaking. Reported by uc.surf and stars 🙏
