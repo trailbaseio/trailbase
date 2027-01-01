@@ -99,7 +99,7 @@ impl InsertParams {
     for (key, value) in row {
       // We simply skip unknown columns, this could simply be malformed input or client version
       // skew. This is similar in spirit to protobuf's unknown fields behavior.
-      let Some(column_metadata) = column_accessor.column_by_name(&key) else {
+      let Some((index, column_metadata)) = column_accessor.column_by_name(&key) else {
         continue;
       };
 
@@ -117,7 +117,7 @@ impl InsertParams {
       }
 
       params.push(NamedParam {
-        column_index: column_metadata.index,
+        column_index: index,
         placeholder: named_placeholder(&key),
         column_name: key.into(),
         value: param,
@@ -150,12 +150,12 @@ impl InsertParams {
     // Insert parameters case.
     for (key, value) in row {
       // For admin operations we don't skip. There should not be client version skew.
-      let Some(ColumnMetadata { index, .. }) = column_accessor.column_by_name(&key) else {
+      let Some((index, _)) = column_accessor.column_by_name(&key) else {
         return Err(ParamsError::ColumnNotFound);
       };
 
       params.push(NamedParam {
-        column_index: *index,
+        column_index: index,
         placeholder: named_placeholder(&key),
         column_name: key.into(),
         value: value.try_into()?,
@@ -219,7 +219,7 @@ impl UpdateParams {
     for (key, value) in row {
       // We simply skip unknown columns, this could simply be malformed input or client version
       // skew. This is similar in spirit to protobuf's unknown fields behavior.
-      let Some(column_metadata) = column_accessor.column_by_name(&key) else {
+      let Some((index, column_metadata)) = column_accessor.column_by_name(&key) else {
         continue;
       };
 
@@ -245,7 +245,7 @@ impl UpdateParams {
       }
 
       params.push(NamedParam {
-        column_index: column_metadata.index,
+        column_index: index,
         placeholder: named_placeholder(&key),
         column_name: key.into(),
         value: param,
@@ -296,7 +296,7 @@ impl UpdateParams {
     // Update parameters case.
     for (key, value) in row {
       // For admin operations we don't skip. There should not be client version skew.
-      let Some(column_metadata) = column_accessor.column_by_name(&key) else {
+      let Some((index, column_metadata)) = column_accessor.column_by_name(&key) else {
         return Err(ParamsError::ColumnNotFound);
       };
 
@@ -343,7 +343,7 @@ impl UpdateParams {
       }
 
       params.push(NamedParam {
-        column_index: column_metadata.index,
+        column_index: index,
         placeholder: named_placeholder(&key),
         column_name: key.into(),
         value: param,
@@ -408,12 +408,8 @@ fn extract_files_from_multipart<S: ColumnAccessor>(
   for (field_name, file_metadata, _content) in &files {
     // We simply skip unknown columns, this could simply be malformed input or version skew. This
     // is similar in spirit to protobuf's unknown fields behavior.
-    let Some(ColumnMetadata {
-      index,
-      column,
-      json,
-      ..
-    }) = column_accessor.column_by_name(field_name)
+    let Some((index, ColumnMetadata { column, json, .. })) =
+      column_accessor.column_by_name(field_name)
     else {
       continue;
     };
@@ -431,7 +427,7 @@ fn extract_files_from_multipart<S: ColumnAccessor>(
         }
 
         params.push(NamedParam {
-          column_index: *index,
+          column_index: index,
           placeholder: named_placeholder(&column.name),
           column_name: CompactString::from(&column.name),
           value: Value::Text(serde_json::to_string(&file_metadata)?),
@@ -439,7 +435,7 @@ fn extract_files_from_multipart<S: ColumnAccessor>(
       }
       "std.FileUploads" => {
         params.push(NamedParam {
-          column_index: *index,
+          column_index: index,
           placeholder: named_placeholder(&column.name),
           column_name: CompactString::from(&column.name),
           value: Value::Text(serde_json::to_string(&file_metadata)?),
@@ -614,22 +610,24 @@ fn extract_param_and_file_from_json_value(
 }
 
 pub trait ColumnAccessor {
-  fn column_by_name(&self, field_name: &str) -> Option<&ColumnMetadata>;
+  fn column_by_name(&self, field_name: &str) -> Option<(usize, &ColumnMetadata)>;
 }
 
 /// Implementation to build insert/update Params for admin APIs.
 impl ColumnAccessor for TableMetadata {
   #[inline]
-  fn column_by_name(&self, field_name: &str) -> Option<&ColumnMetadata> {
-    return self.column_by_name(field_name);
+  fn column_by_name(&self, field_name: &str) -> Option<(usize, &ColumnMetadata)> {
+    let col = self.column_by_name(field_name)?;
+    return Some((col.index, col));
   }
 }
 
 /// Implementation to build insert/update Params for record APIs.
 impl ColumnAccessor for RecordApi {
   #[inline]
-  fn column_by_name(&self, field_name: &str) -> Option<&ColumnMetadata> {
-    return self.column_metadata_by_name(field_name);
+  fn column_by_name(&self, field_name: &str) -> Option<(usize, &ColumnMetadata)> {
+    let index = self.column_index_by_name(field_name)?;
+    return Some((index, &self.columns()[index]));
   }
 }
 

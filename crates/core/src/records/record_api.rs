@@ -1233,10 +1233,19 @@ fn write_json_string(out: &mut String, s: &str) {
 
 #[cfg(test)]
 mod tests {
+  use std::assert_matches;
+
+  use axum::extract::{Path, Query, State};
+  use serde_json::json;
   use trailbase_schema::db::parse_sql::{Bump, parse_into_statement};
   use trailbase_schema::db::sqlite::{Column, ColumnAffinityType, ColumnDataType, QualifiedName};
 
   use super::*;
+  use crate::app_state::*;
+  use crate::extract::Either;
+  use crate::records::create_record::{CreateRecordQuery, create_record_handler};
+  use crate::records::test_utils::*;
+  use crate::records::update_record::update_record_handler;
   use crate::{config::proto::PermissionFlag, records::Permission};
 
   fn sanitize_template(template: &str) {
@@ -1402,5 +1411,122 @@ mod tests {
       assert!(has_access(acl, Permission::Delete));
       assert!(has_access(acl, Permission::Update), "ACL: {acl}");
     }
+  }
+
+  #[tokio::test]
+  async fn test_acl_check() {
+    let state = test_state(None).await.unwrap();
+    let conn = state.conn();
+
+    conn
+      .execute_batch(format!(
+        r#"
+        CREATE TABLE members(
+          id       INTEGER PRIMARY KEY,
+          note     TEXT,
+          "user"   {uuid} NOT NULL REFERENCES _user,
+          "role"   TEXT,
+          other    TEXT
+        ) {strict};
+        "#,
+        strict = strict(conn),
+        uuid = uuid_column(conn),
+      ))
+      .await
+      .unwrap();
+
+    state.rebuild_connection_metadata().await.unwrap();
+
+    let config = {
+      let mut config = (**state.get_config()).clone();
+
+      config.record_apis.push(proto::RecordApiConfig {
+        name: Some("members".to_string()),
+        table_name: Some("members".to_string()),
+        autofill_missing_user_id_columns: Some(true),
+        acl_world: vec![],
+        acl_authenticated: vec![
+          PermissionFlag::Create as i32,
+          PermissionFlag::Read as i32,
+          PermissionFlag::Update as i32,
+          PermissionFlag::Delete as i32,
+        ],
+        // Users cannot change their initial role.
+        update_access_rule: Some("_ROW_.user = _USER_.id AND _REQ_.role IS NULL".to_string()),
+        excluded_columns: vec!["note".to_string()],
+        ..Default::default()
+      });
+      config
+    };
+
+    state
+      .validate_and_update_config(config, None)
+      .await
+      .unwrap();
+
+    let TestUserAndLogin {
+      user: _user_x,
+      login: user_x_tokens,
+    } = create_and_login_user_for_test(
+      &state,
+      UserIdentifier::Email("user_x@test.org".to_string()),
+      "Secret!1!!",
+    )
+    .await
+    .unwrap();
+
+    let _ = create_record_handler(
+      State(state.clone()),
+      Path("members".to_string()),
+      Query(CreateRecordQuery::default()),
+      User::from_auth_token(&state, &user_x_tokens.auth_token),
+      Either::Json(
+        json_row_from_value(json!({
+          "id": 1,
+          "note": "note",
+          "role": "unprivileged",
+        }))
+        .unwrap()
+        .into(),
+      ),
+    )
+    .await
+    .unwrap();
+
+    let _ = update_record_handler(
+      State(state.clone()),
+      Path(("members".to_string(), "1".to_string())),
+      User::from_auth_token(&state, &user_x_tokens.auth_token),
+      Either::Json(
+        json_row_from_value(json!({
+          "id": 1,
+          "oher": "updated",
+        }))
+        .unwrap()
+        .into(),
+      ),
+    )
+    .await
+    .unwrap();
+
+    // Updating role is forbidden
+    assert_matches!(
+      update_record_handler(
+        State(state.clone()),
+        Path(("members".to_string(), "1".to_string())),
+        User::from_auth_token(&state, &user_x_tokens.auth_token),
+        Either::Json(
+          json_row_from_value(json!({
+            "id": 1,
+            "role": "admin",
+          }))
+          .unwrap()
+          .into(),
+        ),
+      )
+      .await
+      .err(),
+      Some(RecordError::Forbidden),
+    )
   }
 }

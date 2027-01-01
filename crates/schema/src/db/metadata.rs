@@ -516,7 +516,8 @@ pub fn find_user_id_foreign_key_columns(
 ) -> Vec<usize> {
   return column_metadata
     .iter()
-    .flat_map(|meta| {
+    .enumerate()
+    .flat_map(|(idx, meta)| {
       for opt in &meta.column.options {
         if let ColumnOption::ForeignKey {
           foreign_table,
@@ -524,10 +525,13 @@ pub fn find_user_id_foreign_key_columns(
           ..
         } = opt
           && foreign_table == user_table_name
-          && referred_columns.len() == 1
-          && referred_columns[0] == "id"
+          && match referred_columns.len() {
+            0 => true,
+            1 => referred_columns[0] == "id",
+            _ => false,
+          }
         {
-          return Some(meta.index);
+          return Some(idx);
         }
       }
       return None;
