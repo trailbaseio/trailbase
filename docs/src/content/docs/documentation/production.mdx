@@ -127,6 +127,11 @@ Depending on your and your team's requirements, you can consider deploying a
 containerized TrailBase to integrate into your existing container
 orchestration, e.g. control plane, monitoring, backups, ... .
 
+For a container deployment, keep `traildepot` on a persistent volume and reuse
+that volume when replacing the container. The depot contains the database,
+migrations, configuration and secrets. Include the depot in your backup plan
+and keep the locations TrailBase writes to writable.
+
 ## Introspection
 
 TrailBase's current introspection can be considered fairly "minimalistic". Logs
