@@ -52,7 +52,7 @@ pub(crate) fn oauth_providers_static_registry() -> &'static [OAuthProviderRegist
       simple_provider_registry_entry::<gitlab::GitlabOAuthProvider>(),
       github::GithubOAuthProvider::registry_entry(),
       simple_provider_registry_entry::<google::GoogleOAuthProvider>(),
-      simple_provider_registry_entry::<facebook::FacebookOAuthProvider>(),
+      facebook::FacebookOAuthProvider::registry_entry(),
       simple_provider_registry_entry::<microsoft::MicrosoftOAuthProvider>(),
       twitch::TwitchOAuthProvider::registry_entry(),
       simple_provider_registry_entry::<yandex::YandexOAuthProvider>(),
