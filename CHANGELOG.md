@@ -1,3 +1,7 @@
+## v0.39.2
+
+- Fix formatted integer parsing in admin UI, i.e. with group separator.
+
 ## v0.39.1
 
 - Fix column indexes for APIs with excluded columns. Reported by @lalss-dev 🙏
