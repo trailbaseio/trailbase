@@ -211,6 +211,7 @@ export function EmailSettings(props: CommonProps) {
                   label: textLabel("Port"),
                   min: 1,
                   max: 65535,
+                  format: false,
                 })}
               </form.Field>
 

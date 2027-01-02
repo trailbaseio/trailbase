@@ -496,6 +496,7 @@ function AuthSettingsForm(
                       password.
                     </InfoTooltip>
                   ),
+                  format: false,
                 })}
               </form.Field>
 

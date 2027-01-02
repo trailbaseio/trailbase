@@ -3,7 +3,22 @@ import { urlSafeBase64Encode } from "trailbase";
 
 import { parseFilter } from "@/lib/list";
 import { urlSafeBase64EncodeStream } from "@/lib/base64";
+import { tryParseBigInt, tryParseInt } from "@/lib/utils";
 import { intPattern, uintPattern, floatPattern } from "@/components/FormFields";
+
+describe("integer parsers", () => {
+  test("int", ({ expect }) => {
+    expect(tryParseInt("foo")).toBe(undefined);
+    expect(tryParseInt("5")).toBe(5);
+    expect(tryParseInt("5000")).toBe(5000);
+    expect(tryParseInt("5,000")).toBe(5000);
+  });
+
+  test("bigint", ({ expect }) => {
+    expect(tryParseBigInt("foo")).toBe(undefined);
+    expect(tryParseBigInt("5")).toBe(BigInt(5));
+  });
+});
 
 describe("filterParser", () => {
   test("basic", ({ expect }) => {

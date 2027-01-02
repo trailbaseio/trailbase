@@ -28,8 +28,24 @@ export function copyToClipboard(
   });
 }
 
+function getNumberFormat() {
+  const resolved = new Intl.NumberFormat().resolvedOptions();
+  const locale = resolved.locale;
+  const numberingSystem = resolved.numberingSystem;
+
+  // Infer separators from a known sample number
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  const group = parts.find((p) => p.type === "group")?.value ?? ",";
+  const decimal = parts.find((p) => p.type === "decimal")?.value ?? ".";
+
+  return { locale, numberingSystem, group, decimal };
+}
+
+const numberFormat = getNumberFormat();
+
 export function tryParseInt(value: string): number | undefined {
-  const n = parseInt(value.trim());
+  // Remove thousand separators and round.
+  const n = parseInt(value.trim().replaceAll(numberFormat.group, ""));
   return isNaN(n) ? undefined : n;
 }
 
@@ -38,7 +54,7 @@ export function safeParseInt(value: string | undefined): number | undefined {
     try {
       return tryParseInt(value);
     } catch (err) {
-      console.warn(err);
+      console.debug("Failed to parse Int:", err);
     }
   }
   return undefined;
@@ -50,10 +66,13 @@ export function tryParseBigInt(value: string): bigint | undefined {
   }
 
   try {
-    return BigInt(value.trim());
-  } catch {
-    return undefined;
+    // Remove thousand separators and round.
+    return BigInt(value.trim().replaceAll(numberFormat.group, ""));
+  } catch (err) {
+    console.debug("failed to parse BigInt:", err);
   }
+
+  return undefined;
 }
 
 export function tryParseFloat(value: string): number | undefined {

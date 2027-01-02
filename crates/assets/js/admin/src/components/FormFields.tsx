@@ -316,6 +316,7 @@ type NumberFieldOptions = {
   placeholder?: string;
   min?: number;
   max?: number;
+  format?: boolean;
 };
 
 /// Used for proto Settings. Empty field is the same as absent.
@@ -324,14 +325,20 @@ type NumberFieldOptions = {
 /// This is currently used for smaller integers, e.g. uint32 as opposed to bigint.
 export function buildOptionalSmallIntegerFormField(opts: NumberFieldOptions) {
   return function builder(field: () => FieldApiT<number | undefined>) {
+    const value = () => {
+      const v = field().state.value;
+      return v ? Number(v) : undefined;
+    };
+
     return (
       <NumberField
         class="w-full"
         disabled={opts.disabled ?? false}
-        defaultValue={field().state.value?.toString() ?? ""}
-        onChange={(value) => {
-          field().handleChange(tryParseInt(value));
+        value={value()}
+        onRawValueChange={(value: number) => {
+          field().handleChange(value);
         }}
+        format={opts.format}
         step={1}
         minValue={opts.min}
         maxValue={opts.max}
@@ -365,18 +372,24 @@ export function buildOptionalSmallIntegerFormField(opts: NumberFieldOptions) {
 /// Used for proto Settings. Empty field is the same as absent.
 export function buildOptionalIntegerFormField(opts: NumberFieldOptions) {
   return function builder(field: () => FieldApiT<bigint | undefined>) {
+    const value = () => {
+      const v = field().state.value;
+      return v ? Number(v) : undefined;
+    };
+
     return (
       <NumberField
         class="w-full"
-        defaultValue={field().state.value?.toString() ?? ""}
         disabled={opts.disabled ?? false}
-        onChange={(value: string) => {
-          field().handleChange(tryParseBigInt(value));
+        value={value()}
+        onRawValueChange={(value: number) => {
+          field().handleChange(BigInt(value));
         }}
+        format={opts.format}
         step={1}
         minValue={opts.min}
         maxValue={opts.max}
-        allowedInput={/-?\d?/}
+        allowedInput={/-?[\d,.]?/}
       >
         <div
           class={cn("grid items-center", gapStyle)}
